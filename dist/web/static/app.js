@@ -1864,14 +1864,14 @@ function buildSettingsModal(body, config) {
   model.type = "text";
   model.placeholder = "模型名称，例如 gpt-4.1";
   model.value = config?.model ?? snapshot?.modelLabel ?? "";
+  const modelOptions = el("datalist");
+  modelOptions.id = "model-options";
+  model.setAttribute("list", "model-options");
   const modelRow = el("div", "config-row");
-  modelRow.append(model);
+  modelRow.append(model, modelOptions);
   const fetchModelsButton = el("button", "btn btn-ghost btn-small", "获取模型");
   fetchModelsButton.type = "button";
   modelRow.append(fetchModelsButton);
-  const modelSelect = el("select", "config-input");
-  modelSelect.hidden = true;
-  modelSelect.append(new Option("选择上游模型", ""));
   const modelStatus = el(
     "p",
     "config-status",
@@ -1986,20 +1986,22 @@ function buildSettingsModal(body, config) {
       }
       const models = Array.isArray(result.payload.models) ? result.payload.models : [];
       fetchedModels.clear();
-      modelSelect.replaceChildren(new Option("选择上游模型", ""));
+      modelOptions.replaceChildren();
       for (const info of models) {
         fetchedModels.set(info.id, info);
-        modelSelect.append(new Option(info.id, info.id));
+        const option = document.createElement("option");
+        option.value = info.id;
+        modelOptions.append(option);
       }
-      modelSelect.hidden = models.length === 0;
       setModelStatus(
         models.length === 0
           ? "上游没有返回模型。"
-          : `已获取 ${models.length} 个模型，选择一个会自动填入。`,
+          : `已获取 ${models.length} 个模型，点击模型框或按 ↓ 选择。`,
         models.length === 0,
       );
       const current = fetchedModels.get(model.value.trim());
       if (current !== undefined) applyModelInfo(current);
+      else if (models.length > 0) model.focus();
     } finally {
       fetchModelsButton.disabled = false;
     }
@@ -2038,21 +2040,14 @@ function buildSettingsModal(body, config) {
   fetchModelsButton.addEventListener("click", () => {
     void loadModels();
   });
-  modelSelect.addEventListener("change", () => {
-    const id = modelSelect.value;
-    if (id.length === 0) return;
-    model.value = id;
+  model.addEventListener("change", () => {
+    const id = model.value.trim();
     const info = fetchedModels.get(id);
     if (info !== undefined) applyModelInfo(info);
-    else void loadModelDetails(id);
-  });
-  model.addEventListener("change", () => {
-    const info = fetchedModels.get(model.value.trim());
-    if (info !== undefined) applyModelInfo(info);
+    else if (id.length > 0 && fetchedModels.size > 0) void loadModelDetails(id);
   });
   protocol.addEventListener("change", () => {
-    modelSelect.hidden = true;
-    modelSelect.replaceChildren(new Option("选择上游模型", ""));
+    modelOptions.replaceChildren();
     fetchedModels.clear();
     fillReasoning(reasoning, [], "default");
     setModelStatus("协议已更改，请重新获取模型。");
@@ -2073,7 +2068,6 @@ function buildSettingsModal(body, config) {
     key,
     el("label", "config-label", "模型"),
     modelRow,
-    modelSelect,
     modelStatus,
     el("label", "config-label", "上下文窗口（tokens）"),
     context,
