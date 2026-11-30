@@ -3,7 +3,13 @@ import { request as httpRequest } from "node:http";
 import { describe, it } from "node:test";
 
 import type { TuiViewState } from "../../src/tui/view-model.ts";
-import type { WebEvent, WebState } from "../../src/web/protocol.ts";
+import type {
+  WebConfigRequest,
+  WebConfiguration,
+  WebConfigurationService,
+  WebEvent,
+  WebState,
+} from "../../src/web/protocol.ts";
 import { startWebServer, type WebServerHandle } from "../../src/web/server.ts";
 import { WebSessionError } from "../../src/web/session-host.ts";
 import {
@@ -53,10 +59,34 @@ const DEFAULT_SESSIONS: readonly FakeCatalogEntry[] = [
   },
 ];
 
+const DEFAULT_CONFIGURATION: WebConfiguration = {
+  configured: false,
+  protocol: null,
+  baseUrl: null,
+  model: null,
+  contextWindow: null,
+  contextWindowSource: null,
+  reasoningEffort: null,
+  hasCredential: false,
+};
+
+function fakeConfiguration(
+  overrides: Partial<WebConfigurationService> = {},
+): WebConfigurationService {
+  return {
+    read: async () => DEFAULT_CONFIGURATION,
+    configure: async () => undefined,
+    listModels: async () => ({ ok: true, models: [] }),
+    modelDetails: async () => ({ ok: true, model: { id: "model" } }),
+    ...overrides,
+  };
+}
+
 type FixtureOptions = Readonly<{
   view?: Partial<TuiViewState>;
   sessions?: readonly FakeCatalogEntry[];
   switching?: boolean;
+  configuration?: WebConfigurationService;
   onSwitch?: (
     sessionId: string | null,
   ) => ReturnType<typeof createFakeRuntime> | Promise<ReturnType<typeof createFakeRuntime>>;
@@ -90,6 +120,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<TestFixture> 
     assets: assets.source,
     listen: { hostname: "127.0.0.1", port: 0 },
     tickMs: 40,
+    ...(options.configuration === undefined ? {} : { configuration: options.configuration }),
     onQuit: () => {
       quitCount += 1;
     },
@@ -548,6 +579,179 @@ describe("web server: cancelling runs", () => {
       expectFailure(result, 409, "conflict", "cancel idle");
       assert.equal(controller.calls.cancelRun, 0);
     });
+  });
+});
+
+describe("web server: configuration and model discovery", () => {
+  const currentConfiguration: WebConfiguration = {
+    configured: true,
+    protocol: "openai_chat",
+    baseUrl: "https://api.example.test",
+    model: "model-current",
+    contextWindow: 128000,
+    contextWindowSource: "manual",
+    reasoningEffort: "high",
+    hasCredential: true,
+  };
+
+  it("reads the current provider settings without the key", async () => {
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "GET", "/api/config");
+        const body = expectOk(result, "read config");
+        assert.deepEqual(body["config"], currentConfiguration);
+      },
+      {
+        configuration: fakeConfiguration({ read: async () => currentConfiguration }),
+      },
+    );
+  });
+
+  it("forwards context and reasoning when saving", async () => {
+    let received: WebConfigRequest | undefined;
+    await withFixture(
+      async ({ baseUrl, fakeHost }) => {
+        const result = await request(baseUrl, "POST", "/api/config", {
+          payload: {
+            protocol: "openai_chat",
+            baseUrl: "https://api.example.test",
+            model: "model-next",
+            apiKey: "",
+            contextWindow: 64000,
+            contextWindowSource: "manual",
+            reasoningEffort: "medium",
+          },
+        });
+        assert.equal(result.status, 200);
+        expectOk(result, "save config");
+        assert.deepEqual(received, {
+          protocol: "openai_chat",
+          baseUrl: "https://api.example.test",
+          model: "model-next",
+          apiKey: "",
+          contextWindow: 64000,
+          contextWindowSource: "manual",
+          reasoningEffort: "medium",
+        });
+        assert.equal(fakeHost.calls.reloadCurrent, 1);
+      },
+      {
+        configuration: fakeConfiguration({
+          configure: async (request) => {
+            received = request;
+          },
+        }),
+      },
+    );
+  });
+
+  it("lists upstream models with their context and reasoning metadata", async () => {
+    let received: unknown;
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/models", {
+          payload: {
+            protocol: "openai_chat",
+            baseUrl: "https://api.example.test",
+            apiKey: "draft-key",
+          },
+        });
+        const body = expectOk(result, "models");
+        assert.deepEqual(body["models"], [
+          {
+            id: "model-a",
+            contextWindow: 128000,
+            reasoning: { efforts: ["low", "high"], defaultEffort: "high" },
+          },
+        ]);
+        assert.deepEqual(received, {
+          protocol: "openai_chat",
+          baseUrl: "https://api.example.test",
+          apiKey: "draft-key",
+        });
+      },
+      {
+        configuration: fakeConfiguration({
+          listModels: async (request) => {
+            received = request;
+            return {
+              ok: true,
+              models: [
+                {
+                  id: "model-a",
+                  contextWindow: 128000,
+                  reasoning: { efforts: ["low", "high"], defaultEffort: "high" },
+                },
+              ],
+            };
+          },
+        }),
+      },
+    );
+  });
+
+  it("reads one model's details", async () => {
+    let received: unknown;
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/model", {
+          payload: {
+            protocol: "openai_chat",
+            baseUrl: "https://api.example.test",
+            model: "model-a",
+            apiKey: "draft-key",
+          },
+        });
+        const body = expectOk(result, "model details");
+        assert.deepEqual(body["model"], {
+          id: "model-a",
+          contextWindow: 64000,
+          reasoning: { efforts: ["medium"] },
+        });
+        assert.deepEqual(received, {
+          protocol: "openai_chat",
+          baseUrl: "https://api.example.test",
+          model: "model-a",
+          apiKey: "draft-key",
+        });
+      },
+      {
+        configuration: fakeConfiguration({
+          modelDetails: async (request) => {
+            received = request;
+            return {
+              ok: true,
+              model: {
+                id: request.model,
+                contextWindow: 64000,
+                reasoning: { efforts: ["medium"] },
+              },
+            };
+          },
+        }),
+      },
+    );
+  });
+
+  it("maps an unsupported model list to a readable error", async () => {
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/models", {
+          payload: {
+            protocol: "anthropic_messages",
+            baseUrl: "https://api.anthropic.test",
+            apiKey: "draft-key",
+          },
+        });
+        expectFailure(result, 400, "not_supported", "models unsupported");
+        assert.match(result.text, /上游没有提供模型列表接口/u);
+      },
+      {
+        configuration: fakeConfiguration({
+          listModels: async () => ({ ok: false, code: "not_supported", message: "not_supported" }),
+        }),
+      },
+    );
   });
 });
 

@@ -12,6 +12,8 @@
  * the JSON body is bounded because images travel base64 inline.
  */
 import { createServer } from "node:http";
+import { isContextWindow } from "../domain/config/model-context.js";
+import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
 import { WebSessionError } from "./session-host.js";
 import { toWebState } from "./state.js";
@@ -77,6 +79,7 @@ export async function startWebServer(options) {
     const getRoutes = new Map([
         ["/api/state", handleState],
         ["/api/events", handleEvents],
+        ["/api/config", handleReadConfig],
     ]);
     const postRoutes = new Map([
         ["/api/message", handleMessage],
@@ -89,6 +92,8 @@ export async function startWebServer(options) {
         ["/api/session/delete", handleDelete],
         ["/api/quit", handleQuit],
         ["/api/config", handleConfig],
+        ["/api/models", handleModels],
+        ["/api/model", handleModelDetails],
     ]);
     /** While a switch runs, the live controller is being replaced: no commands. */
     const mutatingPaths = new Set([
@@ -190,8 +195,25 @@ export async function startWebServer(options) {
         const state = await currentState();
         sendJson(response, 200, { ok: true, state });
     }
+    async function handleReadConfig(_request, response) {
+        if (options.configuration === undefined) {
+            sendFailure(response, 501, "unsupported", "configuration is unavailable");
+            return;
+        }
+        try {
+            const config = await options.configuration.read();
+            sendJson(response, 200, { ok: true, config });
+        }
+        catch {
+            sendJson(response, 500, {
+                ok: false,
+                code: "internal",
+                message: "configuration could not be read",
+            });
+        }
+    }
     async function handleConfig(request, response) {
-        if (options.configure === undefined) {
+        if (options.configuration === undefined) {
             sendFailure(response, 501, "unsupported", "configuration is unavailable");
             return;
         }
@@ -205,7 +227,7 @@ export async function startWebServer(options) {
             return;
         }
         try {
-            await options.configure(body.value);
+            await options.configuration.configure(body.value);
             if (options.host.reloadCurrent === undefined) {
                 throw new Error("configuration reload is unavailable");
             }
@@ -216,6 +238,56 @@ export async function startWebServer(options) {
             const message = error instanceof Error ? error.message : String(error);
             sendFailure(response, 400, "bad_request", message);
         }
+    }
+    async function handleModels(request, response) {
+        if (options.configuration === undefined) {
+            sendFailure(response, 501, "unsupported", "model discovery is unavailable");
+            return;
+        }
+        const body = await readJsonBody(request);
+        if (!body.ok) {
+            sendFailure(response, body.status, body.code, body.message);
+            return;
+        }
+        if (!isModelsRequest(body.value)) {
+            sendFailure(response, 400, "bad_request", "invalid model request");
+            return;
+        }
+        const result = await options.configuration.listModels(body.value);
+        if (result.ok) {
+            sendJson(response, 200, result);
+            return;
+        }
+        sendJson(response, 400, {
+            ok: false,
+            code: result.code,
+            message: modelFailureMessage(result.code),
+        });
+    }
+    async function handleModelDetails(request, response) {
+        if (options.configuration === undefined) {
+            sendFailure(response, 501, "unsupported", "model discovery is unavailable");
+            return;
+        }
+        const body = await readJsonBody(request);
+        if (!body.ok) {
+            sendFailure(response, body.status, body.code, body.message);
+            return;
+        }
+        if (!isModelRequest(body.value)) {
+            sendFailure(response, 400, "bad_request", "invalid model request");
+            return;
+        }
+        const result = await options.configuration.modelDetails(body.value);
+        if (result.ok) {
+            sendJson(response, 200, result);
+            return;
+        }
+        sendJson(response, 400, {
+            ok: false,
+            code: result.code,
+            message: modelFailureMessage(result.code),
+        });
     }
     async function handleEvents(request, response) {
         // Build the snapshot before switching protocol so a projection failure can
@@ -639,13 +711,57 @@ function isConfigRequest(value) {
     if (typeof value !== "object" || value === null || Array.isArray(value))
         return false;
     const record = value;
-    return (["anthropic_messages", "openai_chat", "openai_responses"].includes(String(record["protocol"])) &&
+    return (isProtocol(record["protocol"]) &&
         typeof record["baseUrl"] === "string" &&
         record["baseUrl"].length > 0 &&
         typeof record["model"] === "string" &&
         record["model"].length > 0 &&
         typeof record["apiKey"] === "string" &&
-        record["apiKey"].length > 0);
+        (record["contextWindow"] === undefined || isContextWindow(record["contextWindow"])) &&
+        (record["contextWindowSource"] === undefined ||
+            ["upstream", "manual", "default"].includes(String(record["contextWindowSource"]))) &&
+        (record["reasoningEffort"] === undefined ||
+            REASONING_EFFORTS.includes(String(record["reasoningEffort"]))));
+}
+function isModelsRequest(value) {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+        return false;
+    const record = value;
+    return (isProtocol(record["protocol"]) &&
+        typeof record["baseUrl"] === "string" &&
+        record["baseUrl"].length > 0 &&
+        typeof record["apiKey"] === "string");
+}
+function isModelRequest(value) {
+    if (!isModelsRequest(value))
+        return false;
+    const record = value;
+    return typeof record["model"] === "string" && record["model"].length > 0;
+}
+function isProtocol(value) {
+    return value === "anthropic_messages" || value === "openai_chat" || value === "openai_responses";
+}
+function modelFailureMessage(code) {
+    switch (code) {
+        case "key_not_configured":
+            return "没有可用的 API Key，请先填写";
+        case "not_supported":
+            return "上游没有提供模型列表接口";
+        case "fetch_failed":
+            return "获取上游模型失败";
+        case "body_not_json":
+            return "上游返回了无法解析的响应";
+        case "unexpected_shape":
+            return "上游模型列表格式不受支持";
+        case "model_mismatch":
+            return "上游返回的模型与请求不一致";
+        case "model_not_found":
+            return "上游没有该模型的详情接口";
+        case "invalid_model":
+            return "模型名称无效";
+        default:
+            return `获取模型失败（${code}）`;
+    }
 }
 function asRecord(value) {
     if (typeof value !== "object" || value === null || Array.isArray(value))

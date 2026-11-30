@@ -40,6 +40,20 @@ const API = {
   sessionDelete: "/api/session/delete",
   quit: "/api/quit",
   config: "/api/config",
+  models: "/api/models",
+  model: "/api/model",
+};
+
+const DEFAULT_CONTEXT_WINDOW = 272000;
+const REASONING_LABELS = {
+  default: "默认（不覆盖）",
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
 };
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -645,6 +659,30 @@ async function postJson(path, body) {
     return null;
   }
   return payload;
+}
+
+/** POST without the toast; the settings form owns its inline status line. */
+async function postJsonResult(path, body) {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    return {
+      ok: response.ok && payload !== null && payload.ok === true,
+      payload,
+      status: response.status,
+    };
+  } catch {
+    return { ok: false, payload: null, status: 0 };
+  }
 }
 
 async function submitCommand(button, path, body) {
@@ -1763,66 +1801,327 @@ function shortcutSessionId(sessionId) {
   return sessionId.length > 14 ? `${sessionId.slice(0, 8)}…${sessionId.slice(-4)}` : sessionId;
 }
 
-function openSettingsModal() {
-  openModal("设置", buildSettingsModal);
+async function fetchConfiguration() {
+  try {
+    const response = await fetch(API.config, { headers: { accept: "application/json" } });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    if (payload !== null && payload.ok === true && payload.config !== undefined) {
+      return payload.config;
+    }
+  } catch {
+    // The form still opens with defaults while the local service reconnects.
+  }
+  return null;
 }
 
-function buildSettingsModal(body) {
+async function openSettingsModal() {
+  const config = await fetchConfiguration();
+  openModal("设置", (body) => buildSettingsModal(body, config));
+}
+
+function buildSettingsModal(body, config) {
   const snapshot = state.snapshot;
+  const configured = config?.configured === true;
   const modelSection = el("section", "modal-section");
   modelSection.append(el("h3", "section-title", "模型与服务"));
   const modelList = el("div", "kv-list");
-  appendKv(modelList, "当前模型", snapshot?.modelLabel ?? "未配置");
-  appendKv(modelList, "连接状态", snapshot?.demo === true ? "未配置" : "已配置");
+  appendKv(modelList, "当前模型", config?.model ?? snapshot?.modelLabel ?? "未配置");
+  appendKv(
+    modelList,
+    "连接状态",
+    configured ? (config?.hasCredential === true ? "已配置" : "缺少 API Key") : "未配置",
+  );
   modelSection.append(modelList);
   modelSection.append(
     el(
       "p",
       "modal-note",
-      "首次使用请在下方填写协议、接口地址、模型和 API Key，保存后立即生效。之后可以随时在这里修改。",
+      "首次使用请在下方填写协议、接口地址和模型，然后获取上游模型并保存。API Key 只发送到本机服务。",
     ),
   );
   const configForm = el("form", "config-form");
   const protocol = el("select", "config-input");
-  protocol.innerHTML = '<option value="openai_responses">OpenAI Responses</option><option value="openai_chat">OpenAI Chat Completions</option><option value="anthropic_messages">Anthropic Messages</option>';
+  for (const [value, label] of [
+    ["openai_responses", "OpenAI Responses"],
+    ["openai_chat", "OpenAI Chat Completions"],
+    ["anthropic_messages", "Anthropic Messages"],
+  ]) {
+    protocol.append(new Option(label, value));
+  }
+  protocol.value = config?.protocol ?? "openai_responses";
   const endpoint = el("input", "config-input");
   endpoint.type = "url";
   endpoint.placeholder = "https://api.openai.com";
-  endpoint.value = "https://api.openai.com";
+  endpoint.value = config?.baseUrl ?? "https://api.openai.com";
+  const key = el("input", "config-input");
+  key.type = "password";
+  key.placeholder =
+    config?.hasCredential === true
+      ? "留空则继续使用已保存的 Key"
+      : "API Key（仅发送到本机服务）";
   const model = el("input", "config-input");
   model.type = "text";
   model.placeholder = "模型名称，例如 gpt-4.1";
-  model.value = snapshot?.modelLabel ?? "";
-  const key = el("input", "config-input");
-  key.type = "password";
-  key.placeholder = "API Key（仅发送到本机服务）";
+  model.value = config?.model ?? snapshot?.modelLabel ?? "";
+  const modelRow = el("div", "config-row");
+  modelRow.append(model);
+  const fetchModelsButton = el("button", "btn btn-ghost btn-small", "获取模型");
+  fetchModelsButton.type = "button";
+  modelRow.append(fetchModelsButton);
+  const modelSelect = el("select", "config-input");
+  modelSelect.hidden = true;
+  modelSelect.append(new Option("选择上游模型", ""));
+  const modelStatus = el(
+    "p",
+    "config-status",
+    "点击“获取模型”读取上游模型、上下文和思考级别。",
+  );
+  const context = el("input", "config-input");
+  context.type = "number";
+  context.min = "8192";
+  context.max = "4000000";
+  context.step = "1";
+  context.placeholder = String(DEFAULT_CONTEXT_WINDOW);
+  context.value = config?.contextWindow == null ? "" : String(config.contextWindow);
+  let contextSource = config?.contextWindowSource ?? "default";
+  let contextManual = contextSource === "manual";
+  const contextHint = el("p", "config-hint");
+  const reasoning = el("select", "config-input");
+  const fetchedModels = new Map();
+
+  const setModelStatus = (text, isError = false) => {
+    modelStatus.textContent = text;
+    modelStatus.dataset.error = isError ? "true" : "false";
+  };
+
+  const updateContextHint = () => {
+    const source = contextManual ? "manual" : contextSource;
+    const labels = {
+      upstream: "上游声明",
+      manual: "手动设置",
+      default: "默认值，未验证",
+    };
+    contextHint.textContent =
+      context.value.trim().length === 0
+        ? `留空使用默认 ${DEFAULT_CONTEXT_WINDOW.toLocaleString("en-US")} tokens`
+        : `上下文来源：${labels[source] ?? source}`;
+  };
+
+  function fillReasoning(select, efforts, selected) {
+    const values = ["default", ...efforts.filter((effort) => typeof effort === "string")];
+    select.replaceChildren();
+    for (const effort of [...new Set(values)]) {
+      select.append(new Option(REASONING_LABELS[effort] ?? effort, effort));
+    }
+    select.value = [...select.options].some((option) => option.value === selected)
+      ? selected
+      : "default";
+  }
+
+  const applyModelInfo = (info) => {
+    if (info.contextWindowInvalid === true) {
+      setModelStatus("上游上下文声明无效，保留当前值。", true);
+    } else if (
+      typeof info.contextWindow === "number" &&
+      info.contextWindow >= 8192 &&
+      !contextManual
+    ) {
+      context.value = String(info.contextWindow);
+      contextSource = "upstream";
+      updateContextHint();
+      setModelStatus(
+        `已读取 ${info.id}，上下文 ${info.contextWindow.toLocaleString("en-US")} tokens。`,
+      );
+    } else if (!contextManual && contextSource === "upstream") {
+      context.value = String(DEFAULT_CONTEXT_WINDOW);
+      contextSource = "default";
+      updateContextHint();
+      setModelStatus(`已读取 ${info.id}，上游未声明上下文，使用默认值。`);
+    } else {
+      setModelStatus(`已读取 ${info.id}。`);
+    }
+    const declaration = info.reasoningInvalid === true ? undefined : info.reasoning;
+    if (info.reasoningInvalid === true) {
+      fillReasoning(reasoning, [], "default");
+      setModelStatus("上游思考级别声明无效，只能使用默认。", true);
+    } else if (declaration === undefined) {
+      fillReasoning(reasoning, [], "default");
+      setModelStatus("上游未声明可选思考级别，只能使用默认。");
+    } else {
+      fillReasoning(reasoning, declaration.efforts, declaration.defaultEffort ?? "default");
+      setModelStatus(
+        declaration.efforts.length === 0
+          ? "上游没有可选思考级别，只能使用默认。"
+          : `已读取 ${info.id}，可用思考级别：${declaration.efforts.join(" / ")}。`,
+      );
+    }
+  };
+
+  const loadModels = async () => {
+    const baseUrl = endpoint.value.trim();
+    if (baseUrl.length === 0) {
+      setModelStatus("请先填写接口地址。", true);
+      return;
+    }
+    if (key.value.length === 0 && config?.hasCredential !== true) {
+      setModelStatus("请先填写 API Key。", true);
+      return;
+    }
+    fetchModelsButton.disabled = true;
+    setModelStatus("正在读取上游模型…");
+    try {
+      const result = await postJsonResult(API.models, {
+        protocol: protocol.value,
+        baseUrl,
+        apiKey: key.value,
+      });
+      if (!result.ok) {
+        const message =
+          result.payload !== null && typeof result.payload.message === "string"
+            ? result.payload.message
+            : "读取失败，请检查接口地址和 API Key。";
+        setModelStatus(message, true);
+        return;
+      }
+      const models = Array.isArray(result.payload.models) ? result.payload.models : [];
+      fetchedModels.clear();
+      modelSelect.replaceChildren(new Option("选择上游模型", ""));
+      for (const info of models) {
+        fetchedModels.set(info.id, info);
+        modelSelect.append(new Option(info.id, info.id));
+      }
+      modelSelect.hidden = models.length === 0;
+      setModelStatus(
+        models.length === 0
+          ? "上游没有返回模型。"
+          : `已获取 ${models.length} 个模型，选择一个会自动填入。`,
+        models.length === 0,
+      );
+      const current = fetchedModels.get(model.value.trim());
+      if (current !== undefined) applyModelInfo(current);
+    } finally {
+      fetchModelsButton.disabled = false;
+    }
+  };
+
+  const loadModelDetails = async (id) => {
+    setModelStatus(`正在读取 ${id} 的上下文和思考级别…`);
+    const result = await postJsonResult(API.model, {
+      protocol: protocol.value,
+      baseUrl: endpoint.value.trim(),
+      model: id,
+      apiKey: key.value,
+    });
+    if (!result.ok) {
+      const code = result.payload !== null ? result.payload.code : undefined;
+      if (code === "model_not_found" || code === "not_supported") {
+        setModelStatus("上游没有提供该模型的上下文或思考级别，保留当前值。");
+      } else {
+        const message =
+          result.payload !== null && typeof result.payload.message === "string"
+            ? result.payload.message
+            : "读取模型信息失败。";
+        setModelStatus(message, true);
+      }
+      return;
+    }
+    applyModelInfo(result.payload.model);
+  };
+
+  updateContextHint();
+  fillReasoning(reasoning, [], config?.reasoningEffort ?? "default");
+  if (config?.reasoningEffort !== undefined && config.reasoningEffort !== "default") {
+    fillReasoning(reasoning, [config.reasoningEffort], config.reasoningEffort);
+  }
+
+  fetchModelsButton.addEventListener("click", () => {
+    void loadModels();
+  });
+  modelSelect.addEventListener("change", () => {
+    const id = modelSelect.value;
+    if (id.length === 0) return;
+    model.value = id;
+    const info = fetchedModels.get(id);
+    if (info !== undefined) applyModelInfo(info);
+    else void loadModelDetails(id);
+  });
+  model.addEventListener("change", () => {
+    const info = fetchedModels.get(model.value.trim());
+    if (info !== undefined) applyModelInfo(info);
+  });
+  protocol.addEventListener("change", () => {
+    modelSelect.hidden = true;
+    modelSelect.replaceChildren(new Option("选择上游模型", ""));
+    fetchedModels.clear();
+    fillReasoning(reasoning, [], "default");
+    setModelStatus("协议已更改，请重新获取模型。");
+  });
+  context.addEventListener("input", () => {
+    contextManual = true;
+    contextSource = context.value.trim().length === 0 ? "default" : "manual";
+    updateContextHint();
+  });
   const save = el("button", "btn btn-primary", "保存并应用");
   save.type = "submit";
   configForm.append(
-    el("label", "config-label", "协议"), protocol,
-    el("label", "config-label", "接口地址"), endpoint,
-    el("label", "config-label", "模型"), model,
-    el("label", "config-label", "API Key"), key,
+    el("label", "config-label", "协议"),
+    protocol,
+    el("label", "config-label", "接口地址"),
+    endpoint,
+    el("label", "config-label", "API Key"),
+    key,
+    el("label", "config-label", "模型"),
+    modelRow,
+    modelSelect,
+    modelStatus,
+    el("label", "config-label", "上下文窗口（tokens）"),
+    context,
+    contextHint,
+    el("label", "config-label", "思考程度"),
+    reasoning,
     save,
   );
   configForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const baseUrl = endpoint.value.trim();
+    const modelId = model.value.trim();
+    if (baseUrl.length === 0 || modelId.length === 0) {
+      showToast("请填写接口地址和模型。", "warn");
+      return;
+    }
+    if (key.value.length === 0 && config?.hasCredential !== true) {
+      showToast("请填写 API Key。", "warn");
+      return;
+    }
+    const contextValue = context.value.trim();
+    let contextWindow = DEFAULT_CONTEXT_WINDOW;
+    let contextWindowSource = "default";
+    if (contextValue.length > 0) {
+      const parsed = Number(contextValue);
+      if (!Number.isSafeInteger(parsed) || parsed < 8192 || parsed > 4000000) {
+        showToast("上下文窗口需在 8,192 到 4,000,000 之间。", "warn");
+        return;
+      }
+      contextWindow = parsed;
+      contextWindowSource = contextManual ? "manual" : contextSource;
+    }
     save.disabled = true;
-    try {
-      const response = await fetch(API.config, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ protocol: protocol.value, baseUrl: endpoint.value.trim(), model: model.value.trim(), apiKey: key.value }),
-      });
-      if (!response.ok) throw new Error("配置保存失败，请检查地址和凭据。");
+    const payload = await postJson(API.config, {
+      protocol: protocol.value,
+      baseUrl,
+      model: modelId,
+      apiKey: key.value,
+      contextWindow,
+      contextWindowSource,
+      reasoningEffort: reasoning.value,
+    });
+    if (payload !== null) {
       key.value = "";
       closeModal();
       showToast("配置已保存，模型已切换。", "info");
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "配置保存失败。", "error");
-    } finally {
-      save.disabled = false;
     }
+    save.disabled = false;
   });
   modelSection.append(configForm);
   body.append(modelSection);

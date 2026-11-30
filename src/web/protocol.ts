@@ -16,6 +16,9 @@ import type {
   PendingDisclosureView,
   PendingQuestionView,
 } from "../application/coordinator/runtime-coordinator.ts";
+import type { CatalogModel } from "../domain/config/model-catalog.ts";
+import type { ContextWindowSource } from "../domain/config/model-context.ts";
+import type { ReasoningEffort, SupportedProtocol } from "../domain/config/provider-config.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import type { TuiController } from "../tui/controller.ts";
@@ -146,10 +149,57 @@ export type WebRenameRequest = Readonly<{
 export type WebDeleteRequest = Readonly<{ sessionId: string }>;
 
 export type WebConfigRequest = Readonly<{
-  protocol: "anthropic_messages" | "openai_chat" | "openai_responses";
+  protocol: SupportedProtocol;
   baseUrl: string;
   model: string;
+  /** Empty means "keep the stored key for this connection". */
   apiKey: string;
+  contextWindow?: number;
+  contextWindowSource?: ContextWindowSource;
+  reasoningEffort?: ReasoningEffort;
+}>;
+
+/** Provider settings the browser may read back; the key never crosses the wire. */
+export type WebConfiguration = Readonly<{
+  configured: boolean;
+  protocol: SupportedProtocol | null;
+  baseUrl: string | null;
+  model: string | null;
+  contextWindow: number | null;
+  contextWindowSource: ContextWindowSource | null;
+  reasoningEffort: ReasoningEffort | null;
+  hasCredential: boolean;
+}>;
+
+export type WebConfigurationResponse =
+  | Readonly<{ ok: true; config: WebConfiguration }>
+  | Readonly<{ ok: false; code: string; message: string }>;
+
+export type WebModel = CatalogModel;
+
+export type WebModelsRequest = Readonly<{
+  protocol: SupportedProtocol;
+  baseUrl: string;
+  /** Empty means "use the stored key for this exact connection". */
+  apiKey: string;
+}>;
+
+export type WebModelRequest = WebModelsRequest & Readonly<{ model: string }>;
+
+export type WebModelsResponse =
+  | Readonly<{ ok: true; models: readonly WebModel[] }>
+  | Readonly<{ ok: false; code: string; message: string }>;
+
+export type WebModelResponse =
+  | Readonly<{ ok: true; model: WebModel }>
+  | Readonly<{ ok: false; code: string; message: string }>;
+
+/** Configuration capability exposed by the launcher to the HTTP layer. */
+export type WebConfigurationService = Readonly<{
+  read: () => Promise<WebConfiguration>;
+  configure: (request: WebConfigRequest) => Promise<void>;
+  listModels: (request: WebModelsRequest) => Promise<WebModelsResponse>;
+  modelDetails: (request: WebModelRequest) => Promise<WebModelResponse>;
 }>;
 
 /** Server-sent event frames. `state` replaces the client's snapshot. */

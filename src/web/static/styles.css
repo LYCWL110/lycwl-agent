@@ -1938,6 +1938,36 @@ body.sidebar-collapsed .sidebar-toggle {
   outline: none;
 }
 
+.config-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.config-row .config-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.config-row .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.config-hint,
+.config-status {
+  margin: 0;
+  min-height: 16px;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.config-status[data-error="true"],
+.config-hint[data-error="true"] {
+  color: var(--danger-text);
+}
+
 .theme-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

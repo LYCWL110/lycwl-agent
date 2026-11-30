@@ -396,6 +396,7 @@ export type FakeHostOptions = Readonly<{
 export type FakeHostCalls = {
   switchSession: (string | null)[];
   listSessions: number;
+  reloadCurrent: number;
   renameSession: RenameRecord[];
   deleteSession: string[];
   close: number;
@@ -424,6 +425,7 @@ export function createFakeHost(options: FakeHostOptions): FakeHostHandle {
   const calls: FakeHostCalls = {
     switchSession: [],
     listSessions: 0,
+    reloadCurrent: 0,
     renameSession: [],
     deleteSession: [],
     close: 0,
@@ -478,6 +480,10 @@ export function createFakeHost(options: FakeHostOptions): FakeHostHandle {
         throw error;
       }
       sessions = sessions.filter((entry) => entry.sessionId !== sessionId);
+    },
+    reloadCurrent: async () => {
+      calls.reloadCurrent += 1;
+      return runtime;
     },
     close: async () => {
       calls.close += 1;

@@ -13,13 +13,18 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
+import { isContextWindow } from "../domain/config/model-context.ts";
+import { REASONING_EFFORTS } from "../domain/config/provider-config.ts";
 import type { WebAssetSource } from "./assets.ts";
 import {
   WEB_IMAGE_MEDIA_TYPES,
   type WebConfigRequest,
+  type WebConfigurationService,
   type WebErrorCode,
   type WebEvent,
   type WebImage,
+  type WebModelRequest,
+  type WebModelsRequest,
   type WebState,
 } from "./protocol.ts";
 import { WebSessionError, type WebSessionHost } from "./session-host.ts";
@@ -50,7 +55,8 @@ export type WebServerOptions = Readonly<{
   tickMs?: number;
   /** Called after the shutdown response is written; the process may then exit. */
   onQuit?: () => void | Promise<void>;
-  configure?: (request: WebConfigRequest) => Promise<void>;
+  /** Provider settings and upstream model discovery. */
+  configuration?: WebConfigurationService;
   log?: (message: string) => void;
 }>;
 
@@ -112,6 +118,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
   const getRoutes: ReadonlyMap<string, ApiHandler> = new Map([
     ["/api/state", handleState],
     ["/api/events", handleEvents],
+    ["/api/config", handleReadConfig],
   ]);
   const postRoutes: ReadonlyMap<string, ApiHandler> = new Map([
     ["/api/message", handleMessage],
@@ -124,6 +131,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     ["/api/session/delete", handleDelete],
     ["/api/quit", handleQuit],
     ["/api/config", handleConfig],
+    ["/api/models", handleModels],
+    ["/api/model", handleModelDetails],
   ]);
   /** While a switch runs, the live controller is being replaced: no commands. */
   const mutatingPaths: ReadonlySet<string> = new Set([
@@ -233,8 +242,28 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     sendJson(response, 200, { ok: true, state });
   }
 
+  async function handleReadConfig(
+    _request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (options.configuration === undefined) {
+      sendFailure(response, 501, "unsupported", "configuration is unavailable");
+      return;
+    }
+    try {
+      const config = await options.configuration.read();
+      sendJson(response, 200, { ok: true, config });
+    } catch {
+      sendJson(response, 500, {
+        ok: false,
+        code: "internal",
+        message: "configuration could not be read",
+      });
+    }
+  }
+
   async function handleConfig(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (options.configure === undefined) {
+    if (options.configuration === undefined) {
       sendFailure(response, 501, "unsupported", "configuration is unavailable");
       return;
     }
@@ -248,7 +277,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       return;
     }
     try {
-      await options.configure(body.value);
+      await options.configuration.configure(body.value);
       if (options.host.reloadCurrent === undefined) {
         throw new Error("configuration reload is unavailable");
       }
@@ -258,6 +287,61 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       const message = error instanceof Error ? error.message : String(error);
       sendFailure(response, 400, "bad_request", message);
     }
+  }
+
+  async function handleModels(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (options.configuration === undefined) {
+      sendFailure(response, 501, "unsupported", "model discovery is unavailable");
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) {
+      sendFailure(response, body.status, body.code, body.message);
+      return;
+    }
+    if (!isModelsRequest(body.value)) {
+      sendFailure(response, 400, "bad_request", "invalid model request");
+      return;
+    }
+    const result = await options.configuration.listModels(body.value);
+    if (result.ok) {
+      sendJson(response, 200, result);
+      return;
+    }
+    sendJson(response, 400, {
+      ok: false,
+      code: result.code,
+      message: modelFailureMessage(result.code),
+    });
+  }
+
+  async function handleModelDetails(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (options.configuration === undefined) {
+      sendFailure(response, 501, "unsupported", "model discovery is unavailable");
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) {
+      sendFailure(response, body.status, body.code, body.message);
+      return;
+    }
+    if (!isModelRequest(body.value)) {
+      sendFailure(response, 400, "bad_request", "invalid model request");
+      return;
+    }
+    const result = await options.configuration.modelDetails(body.value);
+    if (result.ok) {
+      sendJson(response, 200, result);
+      return;
+    }
+    sendJson(response, 400, {
+      ok: false,
+      code: result.code,
+      message: modelFailureMessage(result.code),
+    });
   }
 
   async function handleEvents(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -719,16 +803,62 @@ function isConfigRequest(value: unknown): value is WebConfigRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return (
-    ["anthropic_messages", "openai_chat", "openai_responses"].includes(
-      String(record["protocol"]),
-    ) &&
+    isProtocol(record["protocol"]) &&
     typeof record["baseUrl"] === "string" &&
     record["baseUrl"].length > 0 &&
     typeof record["model"] === "string" &&
     record["model"].length > 0 &&
     typeof record["apiKey"] === "string" &&
-    record["apiKey"].length > 0
+    (record["contextWindow"] === undefined || isContextWindow(record["contextWindow"])) &&
+    (record["contextWindowSource"] === undefined ||
+      ["upstream", "manual", "default"].includes(String(record["contextWindowSource"]))) &&
+    (record["reasoningEffort"] === undefined ||
+      (REASONING_EFFORTS as readonly string[]).includes(String(record["reasoningEffort"])))
   );
+}
+
+function isModelsRequest(value: unknown): value is WebModelsRequest {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    isProtocol(record["protocol"]) &&
+    typeof record["baseUrl"] === "string" &&
+    record["baseUrl"].length > 0 &&
+    typeof record["apiKey"] === "string"
+  );
+}
+
+function isModelRequest(value: unknown): value is WebModelRequest {
+  if (!isModelsRequest(value)) return false;
+  const record = value as unknown as Record<string, unknown>;
+  return typeof record["model"] === "string" && record["model"].length > 0;
+}
+
+function isProtocol(value: unknown): value is WebConfigRequest["protocol"] {
+  return value === "anthropic_messages" || value === "openai_chat" || value === "openai_responses";
+}
+
+function modelFailureMessage(code: string): string {
+  switch (code) {
+    case "key_not_configured":
+      return "没有可用的 API Key，请先填写";
+    case "not_supported":
+      return "上游没有提供模型列表接口";
+    case "fetch_failed":
+      return "获取上游模型失败";
+    case "body_not_json":
+      return "上游返回了无法解析的响应";
+    case "unexpected_shape":
+      return "上游模型列表格式不受支持";
+    case "model_mismatch":
+      return "上游返回的模型与请求不一致";
+    case "model_not_found":
+      return "上游没有该模型的详情接口";
+    case "invalid_model":
+      return "模型名称无效";
+    default:
+      return `获取模型失败（${code}）`;
+  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

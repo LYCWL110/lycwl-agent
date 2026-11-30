@@ -37,6 +37,10 @@ it for the client author; if they disagree, the TypeScript types win.
 | `POST` | `/api/session/rename`| `WebRenameRequest`            | `WebCommandResponse`        |
 | `POST` | `/api/session/delete`| `WebDeleteRequest`            | `WebCommandResponse`        |
 | `POST` | `/api/quit`          | —                             | `WebCommandResponse`        |
+| `GET`  | `/api/config`        | —                             | `WebConfigurationResponse`  |
+| `POST` | `/api/config`        | `WebConfigRequest`            | `WebCommandResponse`        |
+| `POST` | `/api/models`        | `WebModelsRequest`            | `WebModelsResponse`         |
+| `POST` | `/api/model`         | `WebModelRequest`             | `WebModelResponse`          |
 
 `GET /` and `GET /assets/*` serve the static client. Unknown extension-less `GET`
 paths serve `index.html` (single-page app). Static assets are cached briefly
@@ -93,6 +97,51 @@ recorded Session. Deleting the current Session is `409 conflict`.
 
 Closes the server and lets the process exit. The browser shows the shutdown in
 the composer area.
+
+### `GET /api/config` → `{ ok: true, config: WebConfiguration }`
+
+Current Provider settings without the key: protocol, base URL, model, context
+window and its source, reasoning effort, and whether a stored credential exists.
+The browser uses this to prefill the settings form.
+
+### `POST /api/config`
+
+Saves the Provider settings through the same `saveSetup` path as the terminal:
+
+```jsonc
+{
+  "protocol": "openai_chat",
+  "baseUrl": "https://api.example.com",
+  "model": "model-name",
+  "apiKey": "",
+  "contextWindow": 128000,
+  "contextWindowSource": "manual",
+  "reasoningEffort": "high"
+}
+```
+
+`apiKey` may be empty only when the connection is unchanged and a credential is
+already stored. A new key gets a new `provider-<uuid>` reference, exactly like
+the terminal setup, so both front ends share one `credentials.json` vault. A
+changed protocol or base URL with an empty key is rejected rather than reusing a
+key minted for another endpoint.
+
+### `POST /api/models`
+
+```jsonc
+{ "protocol": "openai_chat", "baseUrl": "https://api.example.com", "apiKey": "" }
+```
+
+Returns the upstream catalogue as `CatalogModel[]`, including any context window
+and reasoning-effort declarations the endpoint exposes. An empty `apiKey` reads
+the stored key only when the protocol and base URL match the saved connection.
+
+### `POST /api/model`
+
+Adds `"model": "<id>"` to the model-list request and returns one `CatalogModel`
+from the provider's per-model endpoint. A `404` from the upstream is reported as
+`model_not_found`; the client keeps the current context and only offers the
+default reasoning effort.
 
 ## `WebState` shape
 

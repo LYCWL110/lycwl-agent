@@ -24,9 +24,12 @@ authoritative harness tree.
   `127.0.0.1`.
 - `--cli` is accepted for compatibility but no longer selects anything.
 - The browser presents the Provider setup form when the Session is unconfigured.
-  The form asks for protocol, endpoint, model and API key, saves through the same
-  config store and vault as the terminal, and reloads the current Session. This
-  amends the terminal-only configuration consequence in ADR-0107.
+  The form reads the upstream model catalogue, per-model context windows and
+  reasoning-effort declarations, saves through the same `saveSetup` path, config
+  store and vault as the terminal, and reloads the current Session. A new key
+  receives the same `provider-<uuid>` identity the terminal uses; an empty key
+  is reused only for the unchanged connection. This amends the terminal-only
+  configuration consequence in ADR-0107.
 - Battle-tested harness files are taken from `main`; the web branch only adds
   `src/web`, `src/bootstrap/web-launch.ts` and its tests. Conflicts, if a future
   merge produces them, are resolved in favor of `main` for shared harness code.

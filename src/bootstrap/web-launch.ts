@@ -1,19 +1,30 @@
 import path from "node:path";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.ts";
+import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-list.ts";
 import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
-import { validateProviderConfig } from "../domain/config/provider-config.ts";
+import { readProviderConfig, validateProviderConfig } from "../domain/config/provider-config.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { bundledAssetSource } from "../web/assets.ts";
-import type { WebConfigRequest, WebSessionCatalog, WebSessionRuntime } from "../web/protocol.ts";
+import type {
+  WebConfigRequest,
+  WebConfiguration,
+  WebModelRequest,
+  WebModelResponse,
+  WebModelsRequest,
+  WebModelsResponse,
+  WebSessionCatalog,
+  WebSessionRuntime,
+} from "../web/protocol.ts";
 import { startWebServer } from "../web/server.ts";
 import { createWebSessionHost } from "../web/session-host.ts";
 import type { PermissionMode } from "./permission-mode.ts";
 import { describeSelection, selectRuntime } from "./runtime-selection.ts";
 import { canResumeSession } from "./session-launch.ts";
+import { type SaveSetupResult, saveSetup } from "./setup-save.ts";
 import { undoSessionChanges } from "./undo.ts";
 
 /**
@@ -189,15 +200,24 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     };
   };
 
+  // A Session created in this process may have no events yet, so it is not
+  // resumable from disk. Reopening it (for a configuration reload or a switch
+  // back) must not be mistaken for an unknown id.
+  const liveSessions = new Set<string>([options.sessionId]);
   const openSession = async (requestedId: string | null): Promise<WebSessionRuntime> => {
     // `null` means a new Session; a recorded id that does not resolve is a client
     // mistake, not a new Session, so it fails instead of silently forking history.
     const sessionId = requestedId ?? crypto.randomUUID();
-    if (requestedId !== null && !(await canResumeSession(options.dataDirectory, requestedId))) {
+    if (
+      requestedId !== null &&
+      !liveSessions.has(requestedId) &&
+      !(await canResumeSession(options.dataDirectory, requestedId))
+    ) {
       throw Object.assign(new Error(`unknown session ${requestedId}`), {
         code: "not_found" as const,
       });
     }
+    liveSessions.add(sessionId);
     return assembleSession(sessionId);
   };
 
@@ -208,39 +228,134 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     assets: bundledAssetSource(),
     listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
     ...(options.onQuit === undefined ? {} : { onQuit: options.onQuit }),
-    configure: async (request: WebConfigRequest) => {
-      const credentialRef = "provider-main";
-      const validated = validateProviderConfig({
-        protocol: request.protocol,
-        baseUrl: request.baseUrl,
-        model: request.model,
-        credentialRef,
-        maxOutputTokens: 4096,
-        contextWindow: null,
-      });
-      if (!validated.ok) throw new Error(`invalid configuration: ${validated.code}`);
-      const loaded = await configStore.load();
-      const baseRevision = loaded.ok ? loaded.value.revision : 0;
-      const baseDocumentHash = loaded.ok ? loaded.value.documentHash : "";
-      const draft = JSON.stringify(
-        {
-          schemaVersion: 1,
-          revision: baseRevision,
-          provider: { ...validated.value },
-        },
-        null,
-        2,
-      );
-      const saved = await configStore.save({ baseRevision, baseDocumentHash, draft });
-      if (!saved.ok) throw new Error(`configuration save failed: ${saved.code}`);
-      const credential = await vault.write({
-        reference: credentialRef,
-        purpose: "provider_api_key",
-        secret: request.apiKey,
-      });
-      if (!credential.ok) throw new Error(`credential save failed: ${credential.code}`);
+    configuration: {
+      read: async (): Promise<WebConfiguration> => {
+        const loaded = await configStore.load();
+        if (!loaded.ok) return EMPTY_CONFIGURATION;
+        const config = readProviderConfig(parseSettings(loaded.value.text));
+        if (!config.ok) return EMPTY_CONFIGURATION;
+        const key = await vault.read({
+          reference: config.value.credentialRef,
+          purpose: "provider_api_key",
+          revision: 1,
+        });
+        return {
+          configured: true,
+          protocol: config.value.protocol,
+          baseUrl: config.value.baseUrl,
+          model: config.value.model,
+          contextWindow: config.value.contextWindow,
+          contextWindowSource: config.value.contextWindowSource ?? null,
+          reasoningEffort: config.value.reasoningEffort ?? null,
+          hasCredential: key.ok,
+        };
+      },
+      configure: async (request: WebConfigRequest): Promise<void> => {
+        const loaded = await configStore.load();
+        const baseDocument = loaded.ok ? loaded.value : null;
+        const current = loaded.ok ? readProviderConfig(parseSettings(loaded.value.text)) : null;
+        if (request.apiKey.length === 0 && current !== null && current.ok) {
+          const route = validateProviderConfig({
+            protocol: request.protocol,
+            baseUrl: request.baseUrl,
+            model: request.model,
+            credentialRef: current.value.credentialRef,
+          });
+          if (
+            route.ok &&
+            (route.value.protocol !== current.value.protocol ||
+              route.value.baseUrl !== current.value.baseUrl)
+          ) {
+            throw new Error("连接已更改，请重新填写 API Key");
+          }
+        }
+        const draft = {
+          protocol: request.protocol,
+          baseUrl: request.baseUrl,
+          model: request.model,
+          apiKey: request.apiKey,
+          credentialRef:
+            current !== null && current.ok ? current.value.credentialRef : "provider-main",
+          ...(request.contextWindow === undefined ? {} : { contextWindow: request.contextWindow }),
+          ...(request.contextWindowSource === undefined
+            ? {}
+            : { contextWindowSource: request.contextWindowSource }),
+          ...(request.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: request.reasoningEffort }),
+        };
+        const saved = await saveSetup({
+          draft,
+          vault,
+          store: configStore,
+          baseDocument,
+        });
+        if (!saved.ok) throw new Error(configurationErrorMessage(saved));
+      },
+      listModels: async (request: WebModelsRequest): Promise<WebModelsResponse> => {
+        try {
+          const apiKey = await resolveApiKey(request);
+          const result = await fetchModelList({
+            protocol: request.protocol,
+            baseUrl: request.baseUrl,
+            apiKey,
+          });
+          if (!result.ok) return { ok: false, code: result.code, message: result.code };
+          return {
+            ok: true,
+            models: result.catalog ?? result.models.map((id) => ({ id })),
+          };
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "fetch_failed";
+          return { ok: false, code, message: code };
+        }
+      },
+      modelDetails: async (request: WebModelRequest): Promise<WebModelResponse> => {
+        try {
+          const apiKey = await resolveApiKey(request);
+          const result = await fetchModelDetails({
+            protocol: request.protocol,
+            baseUrl: request.baseUrl,
+            model: request.model,
+            apiKey,
+          });
+          if (!result.ok) return { ok: false, code: result.code, message: result.code };
+          return { ok: true, model: result.model };
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "fetch_failed";
+          return { ok: false, code, message: code };
+        }
+      },
     },
   });
+
+  async function resolveApiKey(request: WebModelsRequest): Promise<string> {
+    const route = validateProviderConfig({
+      protocol: request.protocol,
+      baseUrl: request.baseUrl,
+      model: "model-list",
+      credentialRef: "provider-main",
+    });
+    if (!route.ok) throw new Error("invalid_connection");
+    if (request.apiKey.length > 0) return request.apiKey;
+    const loaded = await configStore.load();
+    if (!loaded.ok) throw new Error("key_not_configured");
+    const config = readProviderConfig(parseSettings(loaded.value.text));
+    if (
+      !config.ok ||
+      config.value.protocol !== route.value.protocol ||
+      config.value.baseUrl !== route.value.baseUrl
+    ) {
+      throw new Error("key_not_configured");
+    }
+    const stored = await vault.read({
+      reference: config.value.credentialRef,
+      purpose: "provider_api_key",
+      revision: 1,
+    });
+    if (!stored.ok) throw new Error("key_not_configured");
+    return stored.value;
+  }
 
   return {
     url: server.url,
@@ -258,6 +373,32 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
  * Session records for the sidebar, resolved with the same label precedence the
  * TUI panel uses.
  */
+const EMPTY_CONFIGURATION: WebConfiguration = {
+  configured: false,
+  protocol: null,
+  baseUrl: null,
+  model: null,
+  contextWindow: null,
+  contextWindowSource: null,
+  reasoningEffort: null,
+  hasCredential: false,
+};
+
+function configurationErrorMessage(result: Extract<SaveSetupResult, { ok: false }>): string {
+  switch (result.code) {
+    case "validation_failed":
+      return `配置无效：${result.field ?? result.detail ?? "unknown"}`;
+    case "credential_write_failed":
+      return result.field === "apiKey" ? "API Key 缺失或保存失败" : "凭据保存失败";
+    case "config_conflict":
+      return "配置文件已被其他进程修改，请重新打开设置";
+    case "config_write_failed":
+      return "配置保存失败";
+    case "invalid_draft":
+      return "配置内容无效";
+  }
+}
+
 function createWebSessionCatalog(dataDirectory: string): WebSessionCatalog {
   const catalog = () => createSessionCatalog({ dataDirectory });
   return {
