@@ -6,11 +6,12 @@ import { describe, it } from "node:test";
 const staticRoot = path.resolve(import.meta.dirname, "../../src/web/static");
 
 describe("web settings assets", () => {
-  it("keeps the model name and upstream suggestions in one input", async () => {
+  it("keeps the model name and upstream suggestions in one control", async () => {
     const script = await readFile(path.join(staticRoot, "app.js"), "utf8");
-    assert.match(script, /const modelOptions = el\("datalist"\)/u);
-    assert.match(script, /model\.setAttribute\("list", "model-options"\)/u);
+    assert.match(script, /const modelSuggestions = el\("div", "model-suggestions"\)/u);
+    assert.match(script, /function selectModel\(id\)/u);
     assert.doesNotMatch(script, /modelSelect/u);
+    assert.doesNotMatch(script, /datalist/u);
   });
 
   it("uses the model discovery endpoints", async () => {

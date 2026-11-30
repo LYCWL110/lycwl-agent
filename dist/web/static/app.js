@@ -1864,11 +1864,12 @@ function buildSettingsModal(body, config) {
   model.type = "text";
   model.placeholder = "模型名称，例如 gpt-4.1";
   model.value = config?.model ?? snapshot?.modelLabel ?? "";
-  const modelOptions = el("datalist");
-  modelOptions.id = "model-options";
-  model.setAttribute("list", "model-options");
+  const modelWrap = el("div", "model-combo");
+  const modelSuggestions = el("div", "model-suggestions");
+  modelSuggestions.hidden = true;
+  modelWrap.append(model, modelSuggestions);
   const modelRow = el("div", "config-row");
-  modelRow.append(model, modelOptions);
+  modelRow.append(modelWrap);
   const fetchModelsButton = el("button", "btn btn-ghost btn-small", "获取模型");
   fetchModelsButton.type = "button";
   modelRow.append(fetchModelsButton);
@@ -1958,6 +1959,44 @@ function buildSettingsModal(body, config) {
     }
   };
 
+  const closeModelSuggestions = () => {
+    modelSuggestions.hidden = true;
+  };
+
+  function selectModel(id) {
+    model.value = id;
+    closeModelSuggestions();
+    const info = fetchedModels.get(id);
+    if (info !== undefined) applyModelInfo(info);
+    else void loadModelDetails(id);
+  }
+
+  const renderModelSuggestions = (needle = "") => {
+    const query = needle.trim().toLowerCase();
+    const visible = [...fetchedModels.values()].filter((info) =>
+      info.id.toLowerCase().includes(query),
+    );
+    modelSuggestions.replaceChildren();
+    if (visible.length === 0) {
+      closeModelSuggestions();
+      return;
+    }
+    for (const info of visible) {
+      const option = el("button", "model-suggestion", info.id);
+      option.type = "button";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", info.id === model.value.trim() ? "true" : "false");
+      option.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+      });
+      option.addEventListener("click", () => {
+        selectModel(info.id);
+      });
+      modelSuggestions.append(option);
+    }
+    modelSuggestions.hidden = false;
+  };
+
   const loadModels = async () => {
     const baseUrl = endpoint.value.trim();
     if (baseUrl.length === 0) {
@@ -1986,22 +2025,15 @@ function buildSettingsModal(body, config) {
       }
       const models = Array.isArray(result.payload.models) ? result.payload.models : [];
       fetchedModels.clear();
-      modelOptions.replaceChildren();
-      for (const info of models) {
-        fetchedModels.set(info.id, info);
-        const option = document.createElement("option");
-        option.value = info.id;
-        modelOptions.append(option);
-      }
+      closeModelSuggestions();
+      for (const info of models) fetchedModels.set(info.id, info);
       setModelStatus(
         models.length === 0
           ? "上游没有返回模型。"
-          : `已获取 ${models.length} 个模型，点击模型框或按 ↓ 选择。`,
+          : `已获取 ${models.length} 个模型，点击列表选择。`,
         models.length === 0,
       );
-      const current = fetchedModels.get(model.value.trim());
-      if (current !== undefined) applyModelInfo(current);
-      else if (models.length > 0) model.focus();
+      if (models.length > 0) renderModelSuggestions();
     } finally {
       fetchModelsButton.disabled = false;
     }
@@ -2040,18 +2072,65 @@ function buildSettingsModal(body, config) {
   fetchModelsButton.addEventListener("click", () => {
     void loadModels();
   });
+  model.addEventListener("focus", () => {
+    if (fetchedModels.size > 0) renderModelSuggestions();
+  });
+  model.addEventListener("click", () => {
+    if (fetchedModels.size > 0) renderModelSuggestions();
+  });
+  model.addEventListener("input", () => renderModelSuggestions(model.value));
   model.addEventListener("change", () => {
-    const id = model.value.trim();
-    const info = fetchedModels.get(id);
+    const info = fetchedModels.get(model.value.trim());
     if (info !== undefined) applyModelInfo(info);
-    else if (id.length > 0 && fetchedModels.size > 0) void loadModelDetails(id);
+  });
+  model.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      renderModelSuggestions();
+      const first = modelSuggestions.querySelector(".model-suggestion");
+      if (first instanceof HTMLElement) first.focus();
+    } else if (event.key === "Escape") {
+      closeModelSuggestions();
+    }
+  });
+  modelSuggestions.addEventListener("keydown", (event) => {
+    const options = [...modelSuggestions.querySelectorAll(".model-suggestion")];
+    const index = options.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      options[Math.min(index + 1, options.length - 1)]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (index <= 0) model.focus();
+      else options[index - 1]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeModelSuggestions();
+      model.focus();
+    }
+  });
+  endpoint.addEventListener("input", () => {
+    if (fetchedModels.size === 0) return;
+    fetchedModels.clear();
+    closeModelSuggestions();
+    setModelStatus("接口地址已更改，请重新获取模型。");
   });
   protocol.addEventListener("change", () => {
-    modelOptions.replaceChildren();
+    closeModelSuggestions();
     fetchedModels.clear();
     fillReasoning(reasoning, [], "default");
     setModelStatus("协议已更改，请重新获取模型。");
   });
+  const dismissModelSuggestions = (event) => {
+    if (!modelWrap.isConnected) {
+      document.removeEventListener("click", dismissModelSuggestions);
+      return;
+    }
+    if (event.target instanceof Node && !modelWrap.contains(event.target)) {
+      closeModelSuggestions();
+    }
+  };
+  document.addEventListener("click", dismissModelSuggestions);
   context.addEventListener("input", () => {
     contextManual = true;
     contextSource = context.value.trim().length === 0 ? "default" : "manual";
