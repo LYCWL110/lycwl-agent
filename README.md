@@ -88,11 +88,14 @@ Both front ends accept local files as task attachments:
   same send. `/detach` clears them and `/detach <index>` removes one. `Ctrl+V`
   pastes clipboard images and stores the bytes as a managed copy so a path
   fallback exists. If the current model has no native image input, images are
-  not sent inline and the path is used instead.
+  not sent inline and the path is used instead. Each attachment shows whether the
+  next send will use native input or the path fallback; the reason (unknown,
+  unsupported, oversized) is included when it falls back.
 - Web: the paperclip uploads a file, and the folder button opens a path form
   instead of a browser prompt. File bytes use a raw request body rather than
   client-side base64. Uploaded files are stored under `.lycwl/attachments` in
-  the workspace; that directory is gitignored. Managed copies are removed when their Session is
+  the workspace; that directory is gitignored. File chips show the same
+  native/path delivery hint. Managed copies are removed when their Session is
   deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
   override the default 512 MiB quota and 30-day expiry.
   `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit.

@@ -56,7 +56,9 @@ limiting, redirects and transport failures never trigger that fallback. The mode
 is cached under the state directory so offline launches keep their capability
 knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support. A user-owned
-`capabilities.jsonc` can override the modalities for an exact model id.
+`capabilities.jsonc` can override the modalities for an exact model id. Both
+front ends show, per attachment, whether the next send will use native input or
+the path fallback and why.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
 the raw request body is streamed to a temporary managed file, checked against the

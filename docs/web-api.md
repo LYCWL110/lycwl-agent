@@ -166,7 +166,10 @@ for an existing workspace file. All return:
     "mediaType": "application/pdf",
     "bytes": 12000,
     "kind": "pdf"
-  }
+  },
+  // Attach-time hint from the current model configuration; omitted when
+  // no model is configured. Actual delivery is decided again at send time.
+  "delivery": { "mode": "native", "reason": "supported" }
 }
 ```
 

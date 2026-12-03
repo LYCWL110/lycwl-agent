@@ -17,6 +17,7 @@ import type {
   PendingQuestionView,
 } from "../application/coordinator/runtime-coordinator.ts";
 import type { Attachment } from "../domain/attachment/attachment.ts";
+import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
 import type { ContextWindowSource } from "../domain/config/model-context.ts";
 import type { ReasoningEffort, SupportedProtocol } from "../domain/config/provider-config.ts";
@@ -146,7 +147,7 @@ export type WebAttachmentStreamUpload = Readonly<{
 }>;
 
 export type WebAttachmentResponse =
-  | Readonly<{ ok: true; attachment: WebAttachment }>
+  | Readonly<{ ok: true; attachment: WebAttachment; delivery?: AttachmentDelivery }>
   | Readonly<{ ok: false; code: string; message: string }>;
 
 export type WebAttachmentService = Readonly<{

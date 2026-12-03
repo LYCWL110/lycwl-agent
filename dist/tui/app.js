@@ -52,6 +52,22 @@ function stripQuotes(value) {
     }
     return value;
 }
+function describeDelivery(delivery) {
+    if (delivery === undefined)
+        return "path";
+    return delivery.mode === "native" ? "native" : `path (${delivery.reason})`;
+}
+function summarizeAttachments(files) {
+    if (files.length === 0)
+        return null;
+    const summary = files
+        .map(({ attachment, delivery }) => {
+        const name = attachment.name.length > 18 ? `${attachment.name.slice(0, 16)}…` : attachment.name;
+        return `${name} ${describeDelivery(delivery)}`;
+    })
+        .join(", ");
+    return summary.length > 56 ? `${summary.slice(0, 55)}…` : summary;
+}
 function fallbackAttachment(requested) {
     const name = requested.split(/[\\/]/u).at(-1) || requested;
     const mediaType = mediaTypeOf(name);
@@ -172,7 +188,12 @@ export function App(props) {
         if (props.onAttachPath === undefined)
             return { attachment: fallbackAttachment(requested) };
         const result = await props.onAttachPath(requested);
-        return result.ok ? { attachment: result.attachment } : { message: result.message };
+        return result.ok
+            ? {
+                attachment: result.attachment,
+                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
+            }
+            : { message: result.message };
     }
     async function attachPath(requested) {
         const result = await resolveAttachment(requested);
@@ -180,8 +201,8 @@ export function App(props) {
             setImageNotice(result.message);
             return;
         }
-        setAttachedFiles((current) => [...current, result.attachment]);
-        setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`);
+        setAttachedFiles((current) => [...current, result]);
+        setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B · ${describeDelivery(result.delivery)}`);
     }
     async function submit(text) {
         const trimmed = text.trim();
@@ -220,13 +241,13 @@ export function App(props) {
                     setEditor({ value: text, cursor: characters(text).length });
                     return;
                 }
-                if (!attachedFiles.some((attachment) => attachment.path === result.attachment.path))
+                if (!attachedFiles.some((draftFile) => draftFile.attachment.path === result.attachment.path))
                     mentioned.push(result.attachment);
             }
             sendText = removeMentionPaths(trimmed);
         }
         const images = pastedImages;
-        const files = [...attachedFiles, ...mentioned];
+        const files = [...attachedFiles.map((draftFile) => draftFile.attachment), ...mentioned];
         const block = renderAttachmentBlock(files);
         const submitted = block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
@@ -292,7 +313,13 @@ export function App(props) {
                 if (result.kind === "image") {
                     setPastedImages((current) => [...current, result.image]);
                     if (result.attachment !== undefined) {
-                        setAttachedFiles((current) => [...current, result.attachment]);
+                        setAttachedFiles((current) => [
+                            ...current,
+                            {
+                                attachment: result.attachment,
+                                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
+                            },
+                        ]);
                     }
                     setImageNotice(null);
                     return;
@@ -502,6 +529,7 @@ export function App(props) {
             commandRows: Math.max(1, Math.min(6, Math.floor((viewport.rows - 5) / 2))),
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
+            attachmentSummary: summarizeAttachments(attachedFiles),
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -550,6 +578,7 @@ export function App(props) {
             commandRows: Math.max(1, Math.min(6, viewport.rows - 6)),
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
+            attachmentSummary: summarizeAttachments(attachedFiles),
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -801,7 +830,9 @@ function Composer(props) {
         ? null
         : h(Text, colorProps(colorFor("secondary", capabilities)), [
             props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
-            props.attachedFiles === 0 ? null : `[file ×${props.attachedFiles}]`,
+            props.attachedFiles === 0
+                ? null
+                : `[file ×${props.attachedFiles}${props.attachmentSummary === null ? "" : `: ${props.attachmentSummary}`}]`,
         ]
             .filter(Boolean)
             .join(" ") + " "), h(TextInput, {

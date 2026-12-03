@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { renderAttachmentBlock } from "../domain/attachment/attachment.js";
 import { supportsNativeInput } from "../domain/attachment/capabilities.js";
+import { resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
 import { isContextWindow } from "../domain/config/model-context.js";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
@@ -148,6 +149,31 @@ export async function startWebServer(options) {
         const switching = options.host.isSwitching();
         const sessionList = await options.host.listSessions();
         return toWebState({ session, view, sessionList, switching });
+    }
+    /**
+     * Attach-time delivery label for the chip. A later model switch can change the
+     * actual policy, so this is a hint about the configuration in force now.
+     */
+    async function describeAttachmentDelivery(attachment) {
+        if (options.configuration === undefined)
+            return undefined;
+        try {
+            const configuration = await options.configuration.read();
+            if (!configuration.configured ||
+                configuration.protocol === null ||
+                configuration.model === null)
+                return undefined;
+            return resolveAttachmentDelivery({
+                attachment,
+                protocol: configuration.protocol,
+                model: configuration.model,
+                catalog: options.capabilities ?? new Map(),
+                nativePdfMaxBytes: options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
+            });
+        }
+        catch {
+            return undefined;
+        }
     }
     async function handleRequest(request, response) {
         if (!isAllowedHost(request.headers.host)) {
@@ -343,7 +369,12 @@ export async function startWebServer(options) {
         }
         try {
             const attachment = await options.attachments.upload(body.value, options.host.current().sessionId);
-            sendJson(response, 200, { ok: true, attachment });
+            const delivery = await describeAttachmentDelivery(attachment);
+            sendJson(response, 200, {
+                ok: true,
+                attachment,
+                ...(delivery === undefined ? {} : { delivery }),
+            });
         }
         catch (error) {
             sendAttachmentFailure(response, error);
@@ -375,7 +406,12 @@ export async function startWebServer(options) {
         if (uploadStream !== undefined) {
             try {
                 const attachment = await uploadStream({ name, mediaType, stream: request }, options.host.current().sessionId);
-                sendJson(response, 200, { ok: true, attachment });
+                const delivery = await describeAttachmentDelivery(attachment);
+                sendJson(response, 200, {
+                    ok: true,
+                    attachment,
+                    ...(delivery === undefined ? {} : { delivery }),
+                });
             }
             catch (error) {
                 // Stop reading once the writer refused the stream so the response can be
@@ -404,7 +440,12 @@ export async function startWebServer(options) {
                 mediaType,
                 base64: read.buffer.toString("base64"),
             }, options.host.current().sessionId);
-            sendJson(response, 200, { ok: true, attachment });
+            const delivery = await describeAttachmentDelivery(attachment);
+            sendJson(response, 200, {
+                ok: true,
+                attachment,
+                ...(delivery === undefined ? {} : { delivery }),
+            });
         }
         catch (error) {
             sendAttachmentFailure(response, error);
@@ -428,7 +469,12 @@ export async function startWebServer(options) {
         }
         try {
             const attachment = await options.attachments.fromPath(requested, options.host.current().sessionId);
-            sendJson(response, 200, { ok: true, attachment });
+            const delivery = await describeAttachmentDelivery(attachment);
+            sendJson(response, 200, {
+                ok: true,
+                attachment,
+                ...(delivery === undefined ? {} : { delivery }),
+            });
         }
         catch (error) {
             sendAttachmentFailure(response, error);
@@ -572,9 +618,14 @@ export async function startWebServer(options) {
                 configuration.protocol !== null &&
                 configuration.model !== null) {
                 for (const attachment of resolved) {
-                    if (attachment.kind !== "pdf" ||
-                        attachment.bytes > (options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES) ||
-                        !supportsNativeInput(configuration.protocol, configuration.model, "pdf", options.capabilities ?? new Map()))
+                    const delivery = resolveAttachmentDelivery({
+                        attachment,
+                        protocol: configuration.protocol,
+                        model: configuration.model,
+                        catalog: options.capabilities ?? new Map(),
+                        nativePdfMaxBytes: options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
+                    });
+                    if (attachment.kind !== "pdf" || delivery.mode !== "native")
                         continue;
                     try {
                         documents.push({

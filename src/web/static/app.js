@@ -60,6 +60,13 @@ const REASONING_LABELS = {
 };
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const DELIVERY_REASONS = {
+  supported: "模型支持原生输入",
+  too_large: "超过原生 PDF 大小上限",
+  unsupported: "模型或协议不支持",
+  unknown: "模型能力未知",
+  unconfigured: "尚未配置模型",
+};
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGES = 6;
@@ -1562,6 +1569,17 @@ function describeMeter(meter) {
   };
 }
 
+function deliveryBadge(attachment) {
+  if (attachment.delivery === undefined) return "";
+  return attachment.delivery.mode === "native" ? " · 原生" : " · 路径";
+}
+
+function deliveryTitle(attachment) {
+  if (attachment.delivery === undefined) return attachment.path;
+  const reason = DELIVERY_REASONS[attachment.delivery.reason] ?? attachment.delivery.reason;
+  return `${attachment.path}\n${attachment.delivery.mode === "native" ? "原生输入" : "路径引用"}：${reason}`;
+}
+
 function renderAttachChips() {
   const key = [
     state.images.map((image) => `${image.name}:${image.base64.length}`).join("\u001f"),
@@ -1600,12 +1618,14 @@ function renderAttachChips() {
     );
     if (hasThumbnail) continue;
     const chip = el("div", "attach-file");
-    chip.title = attachment.path;
+    chip.title = deliveryTitle(attachment);
     chip.addEventListener("click", () => {
       openAttachmentPreview(attachment);
     });
     chip.append(el("span", "attach-file-name", attachment.name));
-    chip.append(el("span", "attach-file-meta", formatBytes(attachment.bytes)));
+    chip.append(
+      el("span", "attach-file-meta", `${formatBytes(attachment.bytes)}${deliveryBadge(attachment)}`),
+    );
     const remove = el("button", "attach-remove", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `移除文件：${attachment.name}`);
@@ -1749,7 +1769,7 @@ async function addFiles(fileList) {
     }
     const payload = await uploadRawAttachment(file);
     if (payload === null) continue;
-    state.attachments.push(payload.attachment);
+    rememberAttachment(payload);
     if (
       IMAGE_TYPES.has(file.type) &&
       state.images.length < MAX_IMAGES &&
@@ -1769,6 +1789,12 @@ async function addFiles(fileList) {
   attachKey = "";
   renderAttachChips();
   if (state.snapshot !== null) renderComposer(state.snapshot);
+}
+
+function rememberAttachment(payload) {
+  const attachment = { ...payload.attachment };
+  if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
+  state.attachments.push(attachment);
 }
 
 async function uploadRawAttachment(file) {
@@ -1833,7 +1859,7 @@ function openPathAttachmentModal() {
         button.disabled = false;
         return;
       }
-      state.attachments.push(payload.attachment);
+      rememberAttachment(payload);
       attachKey = "";
       closeModal();
       renderAttachChips();
@@ -2377,6 +2403,12 @@ function buildSettingsModal(body, config) {
     if (payload !== null) {
       key.value = "";
       closeModal();
+      // Delivery hints were computed under the previous model; drop them rather
+      // than show a policy that no longer applies.
+      for (const attachment of state.attachments) delete attachment.delivery;
+      attachKey = "";
+      renderAttachChips();
+      if (state.snapshot !== null) renderComposer(state.snapshot);
       showToast("配置已保存，模型已切换。", "info");
     }
     save.disabled = false;

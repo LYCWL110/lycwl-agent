@@ -8,6 +8,7 @@ import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
 import { supportsNativeInput } from "../domain/attachment/capabilities.ts";
+import { resolveAttachmentDelivery } from "../domain/attachment/delivery.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readMcpServerEntries } from "../domain/config/mcp-edit.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
@@ -472,7 +473,17 @@ async function startSession(): Promise<void> {
             },
             sessionId,
           );
-          return { ...result, attachment };
+          return {
+            ...result,
+            attachment,
+            delivery: resolveAttachmentDelivery({
+              attachment,
+              protocol: chosen.kind === "real" ? chosen.config.protocol : null,
+              model: chosen.kind === "real" ? chosen.config.model : null,
+              catalog: capabilityCatalog,
+              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
+            }),
+          };
         } catch {
           return result;
         }
@@ -483,7 +494,18 @@ async function startSession(): Promise<void> {
             workspaceRoot: process.cwd(),
             ...attachmentLimits,
           });
-          return { ok: true, attachment: await store.fromPath(requested, sessionId) };
+          const attachment = await store.fromPath(requested, sessionId);
+          return {
+            ok: true,
+            attachment,
+            delivery: resolveAttachmentDelivery({
+              attachment,
+              protocol: chosen.kind === "real" ? chosen.config.protocol : null,
+              model: chosen.kind === "real" ? chosen.config.model : null,
+              catalog: capabilityCatalog,
+              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
+            }),
+          };
         } catch (error) {
           return {
             ok: false,
@@ -509,17 +531,14 @@ async function startSession(): Promise<void> {
         for (const requested of paths) {
           try {
             const attachment = await store.fromPath(requested, sessionId);
-            if (
-              attachment.kind !== "pdf" ||
-              attachment.bytes > attachmentLimits.nativePdfMaxBytes ||
-              !supportsNativeInput(
-                chosen.config.protocol,
-                chosen.config.model,
-                "pdf",
-                capabilityCatalog,
-              )
-            )
-              continue;
+            const delivery = resolveAttachmentDelivery({
+              attachment,
+              protocol: chosen.config.protocol,
+              model: chosen.config.model,
+              catalog: capabilityCatalog,
+              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
+            });
+            if (delivery.mode !== "native" || attachment.kind !== "pdf") continue;
             documents.push({
               name: attachment.name,
               mediaType: "application/pdf",

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import type { CapabilityCatalog } from "../../src/domain/attachment/capabilities.ts";
 import type { TuiViewState } from "../../src/tui/view-model.ts";
 import type {
   WebAttachment,
@@ -115,6 +116,7 @@ type FixtureOptions = Readonly<{
   switching?: boolean;
   configuration?: WebConfigurationService;
   attachments?: WebAttachmentService;
+  capabilities?: CapabilityCatalog;
   onSwitch?: (
     sessionId: string | null,
   ) => ReturnType<typeof createFakeRuntime> | Promise<ReturnType<typeof createFakeRuntime>>;
@@ -150,6 +152,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<TestFixture> 
     tickMs: 40,
     ...(options.configuration === undefined ? {} : { configuration: options.configuration }),
     ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+    ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     onQuit: () => {
       quitCount += 1;
     },
@@ -865,6 +868,40 @@ describe("web server: configuration and model discovery", () => {
         assert.equal(attachment["path"], "/workspace/source.ts");
       },
       { attachments: fakeAttachments() },
+    );
+  });
+
+  it("reports attach-time delivery for a PDF the model accepts natively", async () => {
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/attachments/path", {
+          payload: { path: "/workspace/report.pdf" },
+        });
+        const body = expectOk(result, "pdf attachment");
+        assert.deepEqual(body["delivery"], { mode: "native", reason: "supported" });
+      },
+      {
+        attachments: fakeAttachments({
+          fromPath: async (requested) => ({
+            id: "attachment-pdf",
+            name: "report.pdf",
+            path: requested,
+            mediaType: "application/pdf",
+            bytes: 128,
+            kind: "pdf",
+          }),
+        }),
+        configuration: fakeConfiguration({
+          read: async () => ({
+            ...DEFAULT_CONFIGURATION,
+            configured: true,
+            protocol: "anthropic_messages",
+            model: "pdf-model",
+            hasCredential: true,
+          }),
+        }),
+        capabilities: new Map([["pdf-model", new Set(["text", "pdf"] as const)]]),
+      },
     );
   });
 

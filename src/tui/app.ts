@@ -6,6 +6,7 @@ import {
   mediaTypeOf,
   renderAttachmentBlock,
 } from "../domain/attachment/attachment.ts";
+import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
 import { extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
@@ -73,6 +74,28 @@ function stripQuotes(value: string): string {
   return value;
 }
 
+type DraftAttachment = Readonly<{
+  attachment: Attachment;
+  delivery?: AttachmentDelivery;
+}>;
+
+function describeDelivery(delivery: AttachmentDelivery | undefined): string {
+  if (delivery === undefined) return "path";
+  return delivery.mode === "native" ? "native" : `path (${delivery.reason})`;
+}
+
+function summarizeAttachments(files: readonly DraftAttachment[]): string | null {
+  if (files.length === 0) return null;
+  const summary = files
+    .map(({ attachment, delivery }) => {
+      const name =
+        attachment.name.length > 18 ? `${attachment.name.slice(0, 16)}…` : attachment.name;
+      return `${name} ${describeDelivery(delivery)}`;
+    })
+    .join(", ");
+  return summary.length > 56 ? `${summary.slice(0, 55)}…` : summary;
+}
+
 function fallbackAttachment(requested: string): Attachment {
   const name = requested.split(/[\\/]/u).at(-1) || requested;
   const mediaType = mediaTypeOf(name);
@@ -101,7 +124,8 @@ export type AppProps = Readonly<{
   onAttachPath?: (
     path: string,
   ) => Promise<
-    Readonly<{ ok: true; attachment: Attachment }> | Readonly<{ ok: false; message: string }>
+    | Readonly<{ ok: true; attachment: Attachment; delivery?: AttachmentDelivery }>
+    | Readonly<{ ok: false; message: string }>
   >;
   /**
    * Read an image from the system clipboard.
@@ -110,7 +134,12 @@ export type AppProps = Readonly<{
    * clipboard reader gets.
    */
   onPasteImage?: () => Promise<
-    | Readonly<{ kind: "image"; image: ProviderImage; attachment?: Attachment }>
+    | Readonly<{
+        kind: "image";
+        image: ProviderImage;
+        attachment?: Attachment;
+        delivery?: AttachmentDelivery;
+      }>
     | Readonly<{ kind: "empty" }>
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
@@ -180,7 +209,7 @@ export function App(props: AppProps): ReactElement {
    * and then cleared, which matches how a text draft behaves.
    */
   const [pastedImages, setPastedImages] = useState<readonly ProviderImage[]>([]);
-  const [attachedFiles, setAttachedFiles] = useState<readonly Attachment[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<readonly DraftAttachment[]>([]);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const draft = editor.value;
   const [scroll, setScroll] = useState<number | null>(null);
@@ -259,10 +288,17 @@ export function App(props: AppProps): ReactElement {
 
   async function resolveAttachment(
     requested: string,
-  ): Promise<Readonly<{ attachment: Attachment } | { message: string }>> {
+  ): Promise<
+    Readonly<{ attachment: Attachment; delivery?: AttachmentDelivery } | { message: string }>
+  > {
     if (props.onAttachPath === undefined) return { attachment: fallbackAttachment(requested) };
     const result = await props.onAttachPath(requested);
-    return result.ok ? { attachment: result.attachment } : { message: result.message };
+    return result.ok
+      ? {
+          attachment: result.attachment,
+          ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
+        }
+      : { message: result.message };
   }
 
   async function attachPath(requested: string): Promise<void> {
@@ -271,9 +307,9 @@ export function App(props: AppProps): ReactElement {
       setImageNotice(result.message);
       return;
     }
-    setAttachedFiles((current) => [...current, result.attachment]);
+    setAttachedFiles((current) => [...current, result]);
     setImageNotice(
-      `${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`,
+      `${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B · ${describeDelivery(result.delivery)}`,
     );
   }
 
@@ -312,13 +348,15 @@ export function App(props: AppProps): ReactElement {
           setEditor({ value: text, cursor: characters(text).length });
           return;
         }
-        if (!attachedFiles.some((attachment) => attachment.path === result.attachment.path))
+        if (
+          !attachedFiles.some((draftFile) => draftFile.attachment.path === result.attachment.path)
+        )
           mentioned.push(result.attachment);
       }
       sendText = removeMentionPaths(trimmed);
     }
     const images = pastedImages;
-    const files = [...attachedFiles, ...mentioned];
+    const files = [...attachedFiles.map((draftFile) => draftFile.attachment), ...mentioned];
     const block = renderAttachmentBlock(files);
     const submitted =
       block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
@@ -387,7 +425,13 @@ export function App(props: AppProps): ReactElement {
         if (result.kind === "image") {
           setPastedImages((current) => [...current, result.image]);
           if (result.attachment !== undefined) {
-            setAttachedFiles((current) => [...current, result.attachment as Attachment]);
+            setAttachedFiles((current) => [
+              ...current,
+              {
+                attachment: result.attachment as Attachment,
+                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
+              },
+            ]);
           }
           setImageNotice(null);
           return;
@@ -605,6 +649,7 @@ export function App(props: AppProps): ReactElement {
           commandRows: Math.max(1, Math.min(6, Math.floor((viewport.rows - 5) / 2))),
           attachedImages: pastedImages.length,
           attachedFiles: attachedFiles.length,
+          attachmentSummary: summarizeAttachments(attachedFiles),
           imageNotice,
           animated: props.animated,
         }),
@@ -685,6 +730,7 @@ export function App(props: AppProps): ReactElement {
           commandRows: Math.max(1, Math.min(6, viewport.rows - 6)),
           attachedImages: pastedImages.length,
           attachedFiles: attachedFiles.length,
+          attachmentSummary: summarizeAttachments(attachedFiles),
           imageNotice,
           animated: props.animated,
         }),
@@ -1009,6 +1055,8 @@ function Composer(props: {
   attachedImages: number;
   /** Local file paths attached to the draft but not yet sent. */
   attachedFiles: number;
+  /** Name and delivery mode for each attached file, when known. */
+  attachmentSummary: string | null;
   /** Why the last paste produced no image. */
   imageNotice: string | null;
   animated?: boolean | undefined;
@@ -1041,7 +1089,9 @@ function Composer(props: {
             colorProps(colorFor("secondary", capabilities)),
             [
               props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
-              props.attachedFiles === 0 ? null : `[file ×${props.attachedFiles}]`,
+              props.attachedFiles === 0
+                ? null
+                : `[file ×${props.attachedFiles}${props.attachmentSummary === null ? "" : `: ${props.attachmentSummary}`}]`,
             ]
               .filter(Boolean)
               .join(" ") + " ",
