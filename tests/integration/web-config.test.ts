@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -117,6 +117,58 @@ describe("web provider configuration", () => {
       const references = await credentialReferences(configDirectory);
       assert.ok(references.includes(firstReference ?? ""));
       assert.ok(references.includes(secondReference ?? ""));
+    } finally {
+      await launched.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stores uploads and accepts a workspace path", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-web-attach-"));
+    const configDirectory = path.join(root, "config");
+    const dataDirectory = path.join(root, "state");
+    await writeFile(path.join(root, "notes.txt"), "hello", "utf8");
+    const launched = await launchWeb({
+      workspaceRoot: root,
+      configDirectory,
+      dataDirectory,
+      permissionMode: "full",
+      enableSkills: false,
+      sessionId: randomUUID(),
+      port: null,
+      write: () => undefined,
+    });
+    try {
+      const upload = await fetch(`${launched.url}/api/attachments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "report.txt",
+          mediaType: "text/plain",
+          base64: Buffer.from("uploaded", "utf8").toString("base64"),
+        }),
+      });
+      assert.equal(upload.status, 200);
+      const uploaded = (await upload.json()) as {
+        ok: boolean;
+        attachment: { path: string; name: string };
+      };
+      assert.equal(uploaded.ok, true);
+      assert.equal(uploaded.attachment.name, "report.txt");
+      assert.equal(await readFile(uploaded.attachment.path, "utf8"), "uploaded");
+
+      const pathResponse = await fetch(`${launched.url}/api/attachments/path`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: "notes.txt" }),
+      });
+      assert.equal(pathResponse.status, 200);
+      const pathAttachment = (await pathResponse.json()) as {
+        ok: boolean;
+        attachment: { path: string };
+      };
+      assert.equal(pathAttachment.ok, true);
+      assert.equal(await readFile(pathAttachment.attachment.path, "utf8"), "hello");
     } finally {
       await launched.close();
       await rm(root, { recursive: true, force: true });

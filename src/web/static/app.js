@@ -42,6 +42,8 @@ const API = {
   config: "/api/config",
   models: "/api/models",
   model: "/api/model",
+  attachments: "/api/attachments",
+  attachmentPath: "/api/attachments/path",
 };
 
 const DEFAULT_CONTEXT_WINDOW = 272000;
@@ -58,6 +60,7 @@ const REASONING_LABELS = {
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGES = 6;
 
 const USER_STATUS_LABELS = {
@@ -124,6 +127,7 @@ const dom = {
   composer: document.getElementById("composer"),
   composerInput: document.getElementById("composer-input"),
   attachBtn: document.getElementById("attach-btn"),
+  attachPathBtn: document.getElementById("attach-path-btn"),
   attachChips: document.getElementById("attach-chips"),
   imageInput: document.getElementById("image-input"),
   modelPill: document.getElementById("model-pill"),
@@ -149,6 +153,7 @@ const state = {
   connected: false,
   sending: false,
   images: [],
+  attachments: [],
   shutdown: false,
   theme: "blue",
 };
@@ -558,6 +563,7 @@ function applySnapshot(next) {
 
   if (previousSessionId !== null && next.sessionId !== previousSessionId) {
     state.images = [];
+    state.attachments = [];
     attachKey = "";
     questionState = { questionId: "", version: -1, selected: new Set() };
     pendingScroll = true;
@@ -1467,7 +1473,8 @@ function renderComposer(snapshot) {
   dom.composer.hidden = waitingMode || shutdown;
   dom.composerHint.hidden = waitingMode || shutdown;
   dom.shutdownNotice.hidden = !shutdown;
-  dom.attachChips.hidden = shutdown || state.images.length === 0;
+  dom.attachChips.hidden =
+    shutdown || (state.images.length === 0 && state.attachments.length === 0);
 
   const unconfigured =
     snapshot.demo === true ||
@@ -1531,11 +1538,14 @@ function describeMeter(meter) {
 }
 
 function renderAttachChips() {
-  const key = state.images.map((image) => `${image.name}:${image.base64.length}`).join("\u001f");
+  const key = [
+    state.images.map((image) => `${image.name}:${image.base64.length}`).join("\u001f"),
+    state.attachments.map((attachment) => `${attachment.id}:${attachment.path}`).join("\u001f"),
+  ].join("\u001e");
   if (key === attachKey) return;
   attachKey = key;
   dom.attachChips.replaceChildren();
-  if (state.images.length === 0) {
+  if (state.images.length === 0 && state.attachments.length === 0) {
     dom.attachChips.hidden = true;
     return;
   }
@@ -1551,6 +1561,7 @@ function renderAttachChips() {
     remove.setAttribute("aria-label", `移除图片：${image.name}`);
     remove.addEventListener("click", () => {
       state.images.splice(index, 1);
+      state.attachments = state.attachments.filter((entry) => entry.name !== image.name);
       attachKey = "";
       renderAttachChips();
       renderComposer(state.snapshot ?? {});
@@ -1558,6 +1569,33 @@ function renderAttachChips() {
     chip.append(thumbnail, remove);
     dom.attachChips.append(chip);
   });
+  for (const [index, attachment] of state.attachments.entries()) {
+    const hasThumbnail = state.images.some(
+      (image) => image.name === attachment.name && IMAGE_TYPES.has(attachment.mediaType),
+    );
+    if (hasThumbnail) continue;
+    const chip = el("div", "attach-file");
+    chip.title = attachment.path;
+    chip.append(el("span", "attach-file-name", attachment.name));
+    chip.append(el("span", "attach-file-meta", formatBytes(attachment.bytes)));
+    const remove = el("button", "attach-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除文件：${attachment.name}`);
+    remove.addEventListener("click", () => {
+      state.attachments.splice(index, 1);
+      attachKey = "";
+      renderAttachChips();
+      renderComposer(state.snapshot ?? {});
+    });
+    chip.append(remove);
+    dom.attachChips.append(chip);
+  }
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 // --------------------------- composer actions ------------------------------
@@ -1584,8 +1622,8 @@ async function handleSend() {
     return;
   }
 
-  if (text.length === 0 && state.images.length === 0) {
-    showToast("请输入内容再发送。", "warn");
+  if (text.length === 0 && state.images.length === 0 && state.attachments.length === 0) {
+    showToast("请输入内容或附加文件。", "warn");
     return;
   }
 
@@ -1593,10 +1631,13 @@ async function handleSend() {
     mediaType: image.mediaType,
     base64: image.base64,
   }));
+  const attachments = state.attachments.map((attachment) => ({ path: attachment.path }));
   state.sending = true;
   if (snapshot !== null) renderComposer(snapshot);
 
-  const body = images.length > 0 ? { text, images } : { text };
+  const body = { text };
+  if (images.length > 0) body.images = images;
+  if (attachments.length > 0) body.attachments = attachments;
   const payload = await postJson(API.message, body);
   state.sending = false;
   if (payload === null) {
@@ -1606,6 +1647,7 @@ async function handleSend() {
 
   dom.composerInput.value = "";
   state.images = [];
+  state.attachments = [];
   attachKey = "";
   autoGrowComposer();
   renderAttachChips();
@@ -1635,33 +1677,51 @@ async function handleSlashCommand(raw) {
   showToast("该命令请在终端中使用", "warn");
 }
 
-async function addImageFiles(fileList) {
+async function addFiles(fileList) {
   const files = [...fileList];
   for (const file of files) {
-    if (state.images.length >= MAX_IMAGES) {
-      showToast(`最多附加 ${MAX_IMAGES} 张图片。`, "warn");
-      break;
-    }
-    if (!IMAGE_TYPES.has(file.type)) {
-      showToast(`不支持的图片格式：${file.type || file.name}`, "warn");
-      continue;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      showToast(`图片过大（上限 ${MAX_IMAGE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
+    if (file.size > MAX_FILE_BYTES) {
+      showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
       continue;
     }
     const data = await readImageFile(file);
     if (data === null) {
-      showToast(`读取图片失败：${file.name}`, "error");
+      showToast(`读取文件失败：${file.name}`, "error");
       continue;
     }
-    state.images.push({
+    const payload = await postJson(API.attachments, {
       name: file.name,
-      mediaType: file.type,
+      mediaType: file.type || "application/octet-stream",
       base64: data.base64,
-      dataUrl: data.dataUrl,
     });
+    if (payload === null) continue;
+    state.attachments.push(payload.attachment);
+    if (
+      IMAGE_TYPES.has(file.type) &&
+      state.images.length < MAX_IMAGES &&
+      file.size <= MAX_IMAGE_BYTES
+    ) {
+      state.images.push({
+        name: file.name,
+        mediaType: file.type,
+        base64: data.base64,
+        dataUrl: data.dataUrl,
+      });
+    }
   }
+  attachKey = "";
+  renderAttachChips();
+  if (state.snapshot !== null) renderComposer(state.snapshot);
+}
+
+async function addPathAttachment() {
+  const requested = window.prompt("输入工作区内文件的本地路径（绝对或相对当前工作区）");
+  if (requested === null) return;
+  const trimmed = requested.trim();
+  if (trimmed.length === 0) return;
+  const payload = await postJson(API.attachmentPath, { path: trimmed });
+  if (payload === null) return;
+  state.attachments.push(payload.attachment);
   attachKey = "";
   renderAttachChips();
   if (state.snapshot !== null) renderComposer(state.snapshot);
@@ -2411,14 +2471,17 @@ function wireEvents() {
     const files = event.clipboardData === null ? [] : [...event.clipboardData.files];
     if (files.length === 0) return;
     event.preventDefault();
-    void addImageFiles(files);
+    void addFiles(files);
   });
 
   dom.attachBtn.addEventListener("click", () => dom.imageInput.click());
+  dom.attachPathBtn.addEventListener("click", () => {
+    void addPathAttachment();
+  });
   dom.imageInput.addEventListener("change", () => {
     const files = dom.imageInput.files === null ? [] : [...dom.imageInput.files];
     dom.imageInput.value = "";
-    void addImageFiles(files);
+    void addFiles(files);
   });
 
   dom.stopBtn.addEventListener("click", () => {

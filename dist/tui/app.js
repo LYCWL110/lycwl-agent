@@ -1,5 +1,6 @@
 import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, useMemo, useState } from "react";
+import { renderAttachmentPaths } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
 import { Brand, cellWidth, clipText, colorProps, useViewport, wrapText, } from "./chrome.js";
 import { CommandMenu } from "./command-menu.js";
@@ -68,6 +69,7 @@ export function App(props) {
      * and then cleared, which matches how a text draft behaves.
      */
     const [pastedImages, setPastedImages] = useState([]);
+    const [attachedFiles, setAttachedFiles] = useState([]);
     const [imageNotice, setImageNotice] = useState(null);
     const draft = editor.value;
     const [scroll, setScroll] = useState(null);
@@ -143,12 +145,34 @@ export function App(props) {
         });
     }
     function submit(text) {
+        const trimmed = text.trim();
+        const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
+        if (attach !== null) {
+            const requested = attach[1]?.trim() ?? "";
+            if (requested.length > 0) {
+                setAttachedFiles((current) => [...current, requested]);
+                setImageNotice(`attached ${requested}`);
+            }
+            setEditor({ value: "", cursor: 0 });
+            setScroll(null);
+            return;
+        }
+        if (trimmed.toLowerCase() === "/detach") {
+            setAttachedFiles([]);
+            setImageNotice("attachments cleared");
+            setEditor({ value: "", cursor: 0 });
+            setScroll(null);
+            return;
+        }
         const images = pastedImages;
+        const block = renderAttachmentPaths(attachedFiles);
+        const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
         setPastedImages([]);
+        setAttachedFiles([]);
         setImageNotice(null);
         setScroll(null);
-        void Promise.resolve(props.onSubmit(text, images.length === 0 ? undefined : images)).then((accepted) => {
+        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images)).then((accepted) => {
             if (accepted === false)
                 setEditor((current) => current.value === "" ? { value: text, cursor: characters(text).length } : current);
         });
@@ -271,6 +295,11 @@ export function App(props) {
             }
             if (key.return && command !== undefined && !commandEnabled(view, command))
                 return;
+            if (key.return && command?.name === "/attach") {
+                setEditor({ value: "/attach ", cursor: 8 });
+                setDismissedCommands(true);
+                return;
+            }
             if (key.return && command !== undefined) {
                 submit(command.name);
                 return;
@@ -280,7 +309,7 @@ export function App(props) {
             const text = draft.trim();
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
-            if (text.length === 0)
+            if (text.length === 0 && attachedFiles.length === 0)
                 return;
             if (view.pendingQuestion !== null)
                 props.onAnswer(text);
@@ -407,6 +436,7 @@ export function App(props) {
             selectedCommand,
             commandRows: Math.max(1, Math.min(6, Math.floor((viewport.rows - 5) / 2))),
             attachedImages: pastedImages.length,
+            attachedFiles: attachedFiles.length,
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -454,6 +484,7 @@ export function App(props) {
             selectedCommand,
             commandRows: Math.max(1, Math.min(6, viewport.rows - 6)),
             attachedImages: pastedImages.length,
+            attachedFiles: attachedFiles.length,
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -698,9 +729,14 @@ function Composer(props) {
     return h(Box, { flexDirection: "column", marginTop: 1, flexShrink: 0 }, h(Box, null, h(Text, colorProps(accent), "▌ "), h(Text, colorProps(accent), view.queueingInput ? "queue" : "task"), h(Text, null, " › "), 
     // The attachment marker sits before the input so the user sees that the next
     // send will carry an image before typing the task.
-    props.attachedImages === 0
+    props.attachedImages === 0 && props.attachedFiles === 0
         ? null
-        : h(Text, colorProps(colorFor("secondary", capabilities)), `[image ×${props.attachedImages}] `), h(TextInput, {
+        : h(Text, colorProps(colorFor("secondary", capabilities)), [
+            props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
+            props.attachedFiles === 0 ? null : `[file ×${props.attachedFiles}]`,
+        ]
+            .filter(Boolean)
+            .join(" ") + " "), h(TextInput, {
         value: editor.value,
         cursor: editor.cursor,
         width: Math.max(1, props.width - (view.queueingInput ? 10 : 9)),

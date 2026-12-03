@@ -16,6 +16,7 @@ import type {
   PendingDisclosureView,
   PendingQuestionView,
 } from "../application/coordinator/runtime-coordinator.ts";
+import type { Attachment } from "../domain/attachment/attachment.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
 import type { ContextWindowSource } from "../domain/config/model-context.ts";
 import type { ReasoningEffort, SupportedProtocol } from "../domain/config/provider-config.ts";
@@ -127,9 +128,29 @@ export const WEB_IMAGE_MEDIA_TYPES: readonly ProviderImage["mediaType"][] = [
   "image/gif",
 ];
 
+export type WebAttachment = Attachment;
+
+export type WebAttachmentUpload = Readonly<{
+  name: string;
+  mediaType: string;
+  base64: string;
+}>;
+
+export type WebAttachmentPathRequest = Readonly<{ path: string }>;
+
+export type WebAttachmentResponse =
+  | Readonly<{ ok: true; attachment: WebAttachment }>
+  | Readonly<{ ok: false; code: string; message: string }>;
+
+export type WebAttachmentService = Readonly<{
+  upload: (request: WebAttachmentUpload, sessionId: string) => Promise<WebAttachment>;
+  fromPath: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
+}>;
+
 export type WebMessageRequest = Readonly<{
   text: string;
   images?: readonly WebImage[];
+  attachments?: readonly WebAttachment[];
 }>;
 
 export type WebApprovalRequest = Readonly<{

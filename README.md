@@ -80,6 +80,22 @@ entries; `/forget <id>` removes one. The model searches memory on demand with
 the read-only `memory_search` tool; it is not injected on every turn, and memory
 is never extracted from a conversation automatically.
 
+## Attachments
+
+Both front ends accept local files as task attachments:
+
+- TUI: `/attach <path>` adds a path; `/detach` clears them. `Ctrl+V` still
+  pastes clipboard images.
+- Web: the paperclip uploads a file, and the folder button accepts a workspace
+  path. Uploaded files are stored under `.lycwl/attachments` in the workspace;
+  that directory is gitignored.
+
+Attachments are sent as local paths, not as file contents. The model reads them
+on demand with `read_file`, `read_pdf`, or `shell`. Images also keep the existing
+inline image path when the Provider accepts image content. PDFs are read with
+`read_pdf`, which uses `pdftotext`; if it is unavailable, the tool fails closed
+and the model can fall back to shell extraction.
+
 ## Browser interface
 
 `lycwl web` serves the same Session as a local web app. The printed

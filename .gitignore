@@ -21,4 +21,5 @@ release/
 
 # Local runtime data.
 .tmp/
+.lycwl/
 *.log

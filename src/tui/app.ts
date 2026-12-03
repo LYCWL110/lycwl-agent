@@ -1,5 +1,6 @@
 import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, type ReactElement, useMemo, useState } from "react";
+import { renderAttachmentPaths } from "../domain/attachment/attachment.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
 import {
@@ -140,6 +141,7 @@ export function App(props: AppProps): ReactElement {
    * and then cleared, which matches how a text draft behaves.
    */
   const [pastedImages, setPastedImages] = useState<readonly ProviderImage[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<readonly string[]>([]);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const draft = editor.value;
   const [scroll, setScroll] = useState<number | null>(null);
@@ -217,12 +219,34 @@ export function App(props: AppProps): ReactElement {
   }
 
   function submit(text: string): void {
+    const trimmed = text.trim();
+    const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
+    if (attach !== null) {
+      const requested = attach[1]?.trim() ?? "";
+      if (requested.length > 0) {
+        setAttachedFiles((current) => [...current, requested]);
+        setImageNotice(`attached ${requested}`);
+      }
+      setEditor({ value: "", cursor: 0 });
+      setScroll(null);
+      return;
+    }
+    if (trimmed.toLowerCase() === "/detach") {
+      setAttachedFiles([]);
+      setImageNotice("attachments cleared");
+      setEditor({ value: "", cursor: 0 });
+      setScroll(null);
+      return;
+    }
     const images = pastedImages;
+    const block = renderAttachmentPaths(attachedFiles);
+    const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
     setEditor({ value: "", cursor: 0 });
     setPastedImages([]);
+    setAttachedFiles([]);
     setImageNotice(null);
     setScroll(null);
-    void Promise.resolve(props.onSubmit(text, images.length === 0 ? undefined : images)).then(
+    void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images)).then(
       (accepted) => {
         if (accepted === false)
           setEditor((current) =>
@@ -342,6 +366,11 @@ export function App(props: AppProps): ReactElement {
         return;
       }
       if (key.return && command !== undefined && !commandEnabled(view, command)) return;
+      if (key.return && command?.name === "/attach") {
+        setEditor({ value: "/attach ", cursor: 8 });
+        setDismissedCommands(true);
+        return;
+      }
       if (key.return && command !== undefined) {
         submit(command.name);
         return;
@@ -351,7 +380,7 @@ export function App(props: AppProps): ReactElement {
       const text = draft.trim();
       setEditor({ value: "", cursor: 0 });
       setScroll(null);
-      if (text.length === 0) return;
+      if (text.length === 0 && attachedFiles.length === 0) return;
       if (view.pendingQuestion !== null) props.onAnswer(text);
       else submit(text);
       return;
@@ -486,6 +515,7 @@ export function App(props: AppProps): ReactElement {
           selectedCommand,
           commandRows: Math.max(1, Math.min(6, Math.floor((viewport.rows - 5) / 2))),
           attachedImages: pastedImages.length,
+          attachedFiles: attachedFiles.length,
           imageNotice,
           animated: props.animated,
         }),
@@ -565,6 +595,7 @@ export function App(props: AppProps): ReactElement {
           selectedCommand,
           commandRows: Math.max(1, Math.min(6, viewport.rows - 6)),
           attachedImages: pastedImages.length,
+          attachedFiles: attachedFiles.length,
           imageNotice,
           animated: props.animated,
         }),
@@ -884,6 +915,8 @@ function Composer(props: {
   commandRows: number;
   /** Images attached to the draft but not yet sent. */
   attachedImages: number;
+  /** Local file paths attached to the draft but not yet sent. */
+  attachedFiles: number;
   /** Why the last paste produced no image. */
   imageNotice: string | null;
   animated?: boolean | undefined;
@@ -909,12 +942,17 @@ function Composer(props: {
       h(Text, null, " › "),
       // The attachment marker sits before the input so the user sees that the next
       // send will carry an image before typing the task.
-      props.attachedImages === 0
+      props.attachedImages === 0 && props.attachedFiles === 0
         ? null
         : h(
             Text,
             colorProps(colorFor("secondary", capabilities)),
-            `[image ×${props.attachedImages}] `,
+            [
+              props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
+              props.attachedFiles === 0 ? null : `[file ×${props.attachedFiles}]`,
+            ]
+              .filter(Boolean)
+              .join(" ") + " ",
           ),
       h(TextInput, {
         value: editor.value,

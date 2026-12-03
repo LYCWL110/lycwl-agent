@@ -11,6 +11,7 @@ import { createTuiController } from "../tui/controller.js";
 import { bundledAssetSource } from "../web/assets.js";
 import { startWebServer } from "../web/server.js";
 import { createWebSessionHost } from "../web/session-host.js";
+import { createAttachmentStore } from "./attachment-store.js";
 import { describeSelection, selectRuntime } from "./runtime-selection.js";
 import { canResumeSession } from "./session-launch.js";
 import { saveSetup } from "./setup-save.js";
@@ -19,6 +20,7 @@ export async function launchWeb(options) {
     const configStore = createConfigStore({ directory: options.configDirectory });
     const vault = createFileVault({ directory: options.configDirectory });
     const sessionCatalog = createWebSessionCatalog(options.dataDirectory);
+    const attachmentStore = createAttachmentStore({ workspaceRoot: options.workspaceRoot });
     const assembleSession = async (sessionId) => {
         const loaded = await configStore.load();
         const current = loaded.ok ? parseSettings(loaded.value.text) : null;
@@ -181,6 +183,7 @@ export async function launchWeb(options) {
         host,
         assets: bundledAssetSource(),
         listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
+        attachments: attachmentStore,
         ...(options.onQuit === undefined ? {} : { onQuit: options.onQuit }),
         configuration: {
             read: async () => {

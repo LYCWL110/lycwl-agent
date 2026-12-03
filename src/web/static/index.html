@@ -333,7 +333,7 @@
               ></textarea>
               <div class="composer-toolbar">
                 <div class="composer-tools">
-                  <button type="button" class="icon-btn" id="attach-btn" aria-label="添加图片">
+                  <button type="button" class="icon-btn" id="attach-btn" aria-label="添加文件" title="添加文件">
                     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                       <path
                         d="m12.2 7.3 5.1 5.1a4 4 0 0 1-5.7 5.7l-6.1-6.1a2.9 2.9 0 1 1 4.1-4.1l6 6a1.8 1.8 0 0 1-2.6 2.6l-4.8-4.8"
@@ -341,6 +341,17 @@
                         stroke="currentColor"
                         stroke-width="1.6"
                         stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                  </button>
+                  <button type="button" class="icon-btn" id="attach-path-btn" aria-label="添加本地路径" title="添加本地路径">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <path
+                        d="M3.5 7.5h6l2 2h9v9h-17v-11Z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.6"
                         stroke-linejoin="round"
                       />
                     </svg>
@@ -376,13 +387,7 @@
                 </div>
               </div>
             </form>
-            <input
-              type="file"
-              id="image-input"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              multiple
-              hidden
-            />
+            <input type="file" id="image-input" multiple hidden />
             <p class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行</p>
             <div class="shutdown-notice" id="shutdown-notice" hidden>
               服务已关闭，可以关闭此标签页了。

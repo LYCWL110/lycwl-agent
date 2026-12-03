@@ -13,11 +13,14 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
+import { renderAttachmentBlock } from "../domain/attachment/attachment.ts";
 import { isContextWindow } from "../domain/config/model-context.ts";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.ts";
 import type { WebAssetSource } from "./assets.ts";
 import {
   WEB_IMAGE_MEDIA_TYPES,
+  type WebAttachment,
+  type WebAttachmentService,
   type WebConfigRequest,
   type WebConfigurationService,
   type WebErrorCode,
@@ -57,6 +60,8 @@ export type WebServerOptions = Readonly<{
   onQuit?: () => void | Promise<void>;
   /** Provider settings and upstream model discovery. */
   configuration?: WebConfigurationService;
+  /** Uploaded or path-referenced files attached to a message. */
+  attachments?: WebAttachmentService;
   log?: (message: string) => void;
 }>;
 
@@ -133,6 +138,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     ["/api/config", handleConfig],
     ["/api/models", handleModels],
     ["/api/model", handleModelDetails],
+    ["/api/attachments", handleAttachmentUpload],
+    ["/api/attachments/path", handleAttachmentPath],
   ]);
   /** While a switch runs, the live controller is being replaced: no commands. */
   const mutatingPaths: ReadonlySet<string> = new Set([
@@ -344,6 +351,64 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     });
   }
 
+  async function handleAttachmentUpload(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (options.attachments === undefined) {
+      sendFailure(response, 501, "unsupported", "attachments are unavailable");
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) {
+      sendFailure(response, body.status, body.code, body.message);
+      return;
+    }
+    if (!isAttachmentUpload(body.value)) {
+      sendFailure(response, 400, "bad_request", "invalid attachment");
+      return;
+    }
+    try {
+      const attachment = await options.attachments.upload(
+        body.value,
+        options.host.current().sessionId,
+      );
+      sendJson(response, 200, { ok: true, attachment });
+    } catch (error) {
+      sendAttachmentFailure(response, error);
+    }
+  }
+
+  async function handleAttachmentPath(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (options.attachments === undefined) {
+      sendFailure(response, 501, "unsupported", "attachments are unavailable");
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!body.ok) {
+      sendFailure(response, body.status, body.code, body.message);
+      return;
+    }
+    const record = asRecord(body.value);
+    const requested = record?.["path"];
+    if (typeof requested !== "string" || requested.length === 0) {
+      sendFailure(response, 400, "bad_request", "path is required");
+      return;
+    }
+    try {
+      const attachment = await options.attachments.fromPath(
+        requested,
+        options.host.current().sessionId,
+      );
+      sendJson(response, 200, { ok: true, attachment });
+    } catch (error) {
+      sendAttachmentFailure(response, error);
+    }
+  }
+
   async function handleEvents(request: IncomingMessage, response: ServerResponse): Promise<void> {
     // Build the snapshot before switching protocol so a projection failure can
     // still be answered as an ordinary JSON error.
@@ -438,7 +503,34 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       sendFailure(response, 400, "bad_request", images.message);
       return;
     }
-    const run = options.host.current().controller.submit(text, images.images);
+    const attachmentRefs = parseAttachmentRefs(record["attachments"]);
+    if (!attachmentRefs.ok) {
+      sendFailure(response, 400, "bad_request", attachmentRefs.message);
+      return;
+    }
+    let finalText = text;
+    if (attachmentRefs.paths.length > 0) {
+      if (options.attachments === undefined) {
+        sendFailure(response, 501, "unsupported", "attachments are unavailable");
+        return;
+      }
+      const resolved: WebAttachment[] = [];
+      try {
+        for (const requested of attachmentRefs.paths) {
+          resolved.push(
+            await options.attachments.fromPath(requested, options.host.current().sessionId),
+          );
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "attachment is unavailable";
+        sendFailure(response, 400, "bad_request", message);
+        return;
+      }
+      const block = renderAttachmentBlock(resolved);
+      finalText =
+        block === null ? text : text.trim().length === 0 ? block : `${text.trim()}\n\n${block}`;
+    }
+    const run = options.host.current().controller.submit(finalText, images.images);
     // The Run outlives this request: its progress is delivered by SSE, exactly
     // like the terminal's composer, so the response must not wait for the result.
     void run.catch((error: unknown) => {
@@ -797,6 +889,54 @@ function parseImages(value: unknown): ImageParse {
     images.push({ mediaType: mediaType as WebImage["mediaType"], base64 });
   }
   return { ok: true, images };
+}
+
+function isAttachmentUpload(value: unknown): value is {
+  name: string;
+  mediaType: string;
+  base64: string;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record["name"] === "string" &&
+    record["name"].length > 0 &&
+    typeof record["mediaType"] === "string" &&
+    typeof record["base64"] === "string" &&
+    record["base64"].length > 0
+  );
+}
+
+function parseAttachmentRefs(
+  value: unknown,
+): Readonly<{ ok: true; paths: readonly string[] }> | Readonly<{ ok: false; message: string }> {
+  if (value === undefined) return { ok: true, paths: [] };
+  if (!Array.isArray(value)) return { ok: false, message: "attachments must be an array" };
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry))
+      return { ok: false, message: "each attachment must be an object" };
+    const requested = (entry as Record<string, unknown>)["path"];
+    if (typeof requested !== "string" || requested.length === 0)
+      return { ok: false, message: "attachment path is required" };
+    if (seen.has(requested)) continue;
+    seen.add(requested);
+    paths.push(requested);
+  }
+  return { ok: true, paths };
+}
+
+function sendAttachmentFailure(response: ServerResponse, error: unknown): void {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code)
+      : "invalid_attachment";
+  sendJson(response, code === "attachment_too_large" ? 413 : 400, {
+    ok: false,
+    code,
+    message: error instanceof Error ? error.message : "attachment is unavailable",
+  });
 }
 
 function isConfigRequest(value: unknown): value is WebConfigRequest {

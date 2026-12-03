@@ -41,6 +41,8 @@ it for the client author; if they disagree, the TypeScript types win.
 | `POST` | `/api/config`        | `WebConfigRequest`            | `WebCommandResponse`        |
 | `POST` | `/api/models`        | `WebModelsRequest`            | `WebModelsResponse`         |
 | `POST` | `/api/model`         | `WebModelRequest`             | `WebModelResponse`          |
+| `POST` | `/api/attachments`   | `WebAttachmentUpload`         | `WebAttachmentResponse`     |
+| `POST` | `/api/attachments/path` | `WebAttachmentPathRequest` | `WebAttachmentResponse`     |
 
 `GET /` and `GET /assets/*` serve the static client. Unknown extension-less `GET`
 paths serve `index.html` (single-page app). Static assets are cached briefly
@@ -142,6 +144,37 @@ Adds `"model": "<id>"` to the model-list request and returns one `CatalogModel`
 from the provider's per-model endpoint. A `404` from the upstream is reported as
 `model_not_found`; the client keeps the current context and only offers the
 default reasoning effort.
+
+### `POST /api/attachments` and `/api/attachments/path`
+
+The upload endpoint accepts `{ name, mediaType, base64 }` and writes the bytes
+under `<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts
+`{ path }` for an existing workspace file. Both return:
+
+```jsonc
+{
+  "ok": true,
+  "attachment": {
+    "id": "…",
+    "name": "report.pdf",
+    "path": "/workspace/.lycwl/attachments/…/report.pdf",
+    "mediaType": "application/pdf",
+    "bytes": 12000,
+    "kind": "pdf"
+  }
+}
+```
+
+Paths outside the workspace, directories and symbolic links are rejected. Removing
+a chip never deletes the underlying file.
+
+### Message attachments
+
+`POST /api/message` may include `attachments: [{ "path": "…" }]`. The server
+revalidates every path, then appends an `[attached files]` block to the user
+message. File bytes are not injected as text; the model reads them with
+`read_file`, `read_pdf` or `shell`. Images may still be sent inline through the
+existing `images` field.
 
 ## `WebState` shape
 

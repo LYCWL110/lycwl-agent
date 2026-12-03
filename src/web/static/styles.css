@@ -1590,6 +1590,38 @@ body.sidebar-collapsed .sidebar-toggle {
   display: block;
 }
 
+.attach-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.attach-file-name {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attach-file-meta {
+  flex: none;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.attach-file .attach-remove {
+  position: static;
+  flex: none;
+}
+
 .attach-remove {
   position: absolute;
   top: 2px;

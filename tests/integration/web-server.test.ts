@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 
 import type { TuiViewState } from "../../src/tui/view-model.ts";
 import type {
+  WebAttachment,
+  WebAttachmentService,
   WebConfigRequest,
   WebConfiguration,
   WebConfigurationService,
@@ -82,11 +84,34 @@ function fakeConfiguration(
   };
 }
 
+function fakeAttachments(overrides: Partial<WebAttachmentService> = {}): WebAttachmentService {
+  return {
+    upload: async (request) => ({
+      id: "attachment-1",
+      name: request.name,
+      path: `/workspace/${request.name}`,
+      mediaType: request.mediaType,
+      bytes: 1,
+      kind: request.mediaType === "application/pdf" ? "pdf" : "text",
+    }),
+    fromPath: async (requested) => ({
+      id: "attachment-1",
+      name: "attached.txt",
+      path: requested,
+      mediaType: "text/plain",
+      bytes: 1,
+      kind: "text",
+    }),
+    ...overrides,
+  };
+}
+
 type FixtureOptions = Readonly<{
   view?: Partial<TuiViewState>;
   sessions?: readonly FakeCatalogEntry[];
   switching?: boolean;
   configuration?: WebConfigurationService;
+  attachments?: WebAttachmentService;
   onSwitch?: (
     sessionId: string | null,
   ) => ReturnType<typeof createFakeRuntime> | Promise<ReturnType<typeof createFakeRuntime>>;
@@ -121,6 +146,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<TestFixture> 
     listen: { hostname: "127.0.0.1", port: 0 },
     tickMs: 40,
     ...(options.configuration === undefined ? {} : { configuration: options.configuration }),
+    ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
     onQuit: () => {
       quitCount += 1;
     },
@@ -729,6 +755,68 @@ describe("web server: configuration and model discovery", () => {
             };
           },
         }),
+      },
+    );
+  });
+
+  it("uploads an attachment into the configured store", async () => {
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/attachments", {
+          payload: {
+            name: "report.pdf",
+            mediaType: "application/pdf",
+            base64: "JVBERi0=",
+          },
+        });
+        const body = expectOk(result, "upload attachment");
+        const attachment = asRecord(body["attachment"], "attachment");
+        assert.equal(attachment["name"], "report.pdf");
+        assert.equal(attachment["path"], "/workspace/report.pdf");
+        assert.equal(attachment["kind"], "pdf");
+      },
+      { attachments: fakeAttachments() },
+    );
+  });
+
+  it("accepts a workspace path as an attachment", async () => {
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/attachments/path", {
+          payload: { path: "/workspace/source.ts" },
+        });
+        const body = expectOk(result, "path attachment");
+        const attachment = asRecord(body["attachment"], "attachment");
+        assert.equal(attachment["path"], "/workspace/source.ts");
+      },
+      { attachments: fakeAttachments() },
+    );
+  });
+
+  it("adds attachment paths to the submitted task", async () => {
+    const attachment: WebAttachment = {
+      id: "attachment-1",
+      name: "notes.txt",
+      path: "/workspace/notes.txt",
+      mediaType: "text/plain",
+      bytes: 12,
+      kind: "text",
+    };
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const result = await request(baseUrl, "POST", "/api/message", {
+          payload: {
+            text: "read the notes",
+            attachments: [{ path: attachment.path }],
+          },
+        });
+        assert.equal(result.status, 202);
+        const submitted = controller.calls.submit[0];
+        assert.equal(submitted?.text.includes("[attached files]"), true);
+        assert.equal(submitted?.text.includes(attachment.path), true);
+      },
+      {
+        attachments: fakeAttachments({ fromPath: async () => attachment }),
       },
     );
   });
