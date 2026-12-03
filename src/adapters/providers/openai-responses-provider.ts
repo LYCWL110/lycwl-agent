@@ -280,6 +280,11 @@ function toResponsesInput(
             type: "input_image",
             image_url: `data:${image.mediaType};base64,${image.base64}`,
           })),
+          ...(item.documents ?? []).map((document) => ({
+            type: "input_file",
+            filename: document.name,
+            file_data: `data:${document.mediaType};base64,${document.base64}`,
+          })),
           { type: "input_text", text: item.text },
         ],
       });

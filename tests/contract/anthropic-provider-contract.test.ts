@@ -178,6 +178,25 @@ describe("anthropic request construction", () => {
     });
   });
 
+  it("carries a PDF as a document content block", () => {
+    const conversation: readonly ProviderConversationItem[] = [
+      {
+        kind: "user",
+        text: "summarize",
+        documents: [{ name: "report.pdf", mediaType: "application/pdf", base64: "JVBERi0=" }],
+      },
+    ];
+    const body = buildRequestBody({ resolveApiKey: async () => null, model: "m" }, conversation);
+    const messages = body["messages"] as readonly Record<string, unknown>[];
+    const content = messages[0]?.["content"] as readonly Record<string, unknown>[];
+    assert.deepEqual(content[0], {
+      type: "document",
+      source: { type: "base64", media_type: "application/pdf", data: "JVBERi0=" },
+      title: "report.pdf",
+    });
+    assert.deepEqual(content[1], { type: "text", text: "summarize" });
+  });
+
   it("marks a denied tool result as an error", () => {
     const conversation: readonly ProviderConversationItem[] = [
       {

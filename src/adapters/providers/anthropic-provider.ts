@@ -299,21 +299,30 @@ function toAnthropicMessages(
 
   for (const item of conversation) {
     if (item.kind === "user") {
-      // Anthropic takes images as content blocks, and the image must precede the
-      // text it refers to for the model to read it as "look at this, then answer".
-      if (item.images === undefined || item.images.length === 0) {
+      // Anthropic takes images and PDFs as content blocks, and they must precede
+      // the text they refer to for the model to read it as "look at this, then answer".
+      const media = [
+        ...(item.images ?? []).map((image) => ({
+          type: "image",
+          source: { type: "base64", media_type: image.mediaType, data: image.base64 },
+        })),
+        ...(item.documents ?? []).map((document) => ({
+          type: "document",
+          source: {
+            type: "base64",
+            media_type: document.mediaType,
+            data: document.base64,
+          },
+          title: document.name,
+        })),
+      ];
+      if (media.length === 0) {
         messages.push({ role: "user", content: item.text });
         continue;
       }
       messages.push({
         role: "user",
-        content: [
-          ...item.images.map((image) => ({
-            type: "image",
-            source: { type: "base64", media_type: image.mediaType, data: image.base64 },
-          })),
-          { type: "text", text: item.text },
-        ],
+        content: [...media, { type: "text", text: item.text }],
       });
       continue;
     }

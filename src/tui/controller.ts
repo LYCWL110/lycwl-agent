@@ -9,7 +9,7 @@ import type { TodoList } from "../domain/planning/todo.ts";
 import { emptyTodoList, replaceTodoList } from "../domain/planning/todo.ts";
 import type { InternalEvent } from "../ports/event-log.ts";
 import type { MemoryStore } from "../ports/memory-store.ts";
-import type { ProviderImage } from "../ports/model-provider.ts";
+import type { ProviderDocument, ProviderImage } from "../ports/model-provider.ts";
 import { resolveAnswer } from "./answer-input.ts";
 import type { McpPanelEntry } from "./mcp-panel.ts";
 import type { SessionListEntry } from "./session-list.ts";
@@ -114,7 +114,11 @@ export type TuiNavigationRequest =
 
 export type TuiController = Readonly<{
   view: () => TuiViewState;
-  submit: (text: string, images?: readonly ProviderImage[]) => Promise<boolean | undefined>;
+  submit: (
+    text: string,
+    images?: readonly ProviderImage[],
+    documents?: readonly ProviderDocument[],
+  ) => Promise<boolean | undefined>;
   approve: () => Promise<void>;
   deny: () => Promise<void>;
   answer: (text: string) => Promise<void>;
@@ -526,9 +530,10 @@ export function createTuiController(deps: TuiSessionDeps): TuiController {
   async function submit(
     text: string,
     images?: readonly ProviderImage[],
+    documents?: readonly ProviderDocument[],
   ): Promise<boolean | undefined> {
     if (closing !== null || navigation !== null || checkingSession) return;
-    const intent = interpretComposer(view(), text, undefined, images);
+    const intent = interpretComposer(view(), text, undefined, images, documents);
     draft = "";
     commandNotice = null;
     if (intent.kind === "reject") {
@@ -694,12 +699,14 @@ export function createTuiController(deps: TuiSessionDeps): TuiController {
     safeCode = null;
     // Pasted images already carry their bytes, so there is nothing to read here.
     const attached = intent.images;
+    const documentBlocks = intent.documents;
     const run =
-      intent.skillId === undefined && attached === undefined
+      intent.skillId === undefined && attached === undefined && documentBlocks === undefined
         ? deps.coordinator.run(intent.text)
         : deps.coordinator.run(intent.text, {
             ...(intent.skillId === undefined ? {} : { skillId: intent.skillId }),
             ...(attached === undefined ? {} : { images: attached }),
+            ...(documentBlocks === undefined ? {} : { documents: documentBlocks }),
           });
     activeRun = run;
     const result = await run;

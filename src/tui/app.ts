@@ -63,6 +63,7 @@ export type AppProps = Readonly<{
   onSubmit: (
     text: string,
     images?: readonly ProviderImage[],
+    attachmentPaths?: readonly string[],
   ) => void | boolean | Promise<undefined | boolean>;
   /**
    * Read an image from the system clipboard.
@@ -239,21 +240,26 @@ export function App(props: AppProps): ReactElement {
       return;
     }
     const images = pastedImages;
-    const block = renderAttachmentPaths(attachedFiles);
+    const files = attachedFiles;
+    const block = renderAttachmentPaths(files);
     const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
     setEditor({ value: "", cursor: 0 });
     setPastedImages([]);
     setAttachedFiles([]);
     setImageNotice(null);
     setScroll(null);
-    void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images)).then(
-      (accepted) => {
-        if (accepted === false)
-          setEditor((current) =>
-            current.value === "" ? { value: text, cursor: characters(text).length } : current,
-          );
-      },
-    );
+    void Promise.resolve(
+      props.onSubmit(
+        submitted,
+        images.length === 0 ? undefined : images,
+        files.length === 0 ? undefined : files,
+      ),
+    ).then((accepted) => {
+      if (accepted === false)
+        setEditor((current) =>
+          current.value === "" ? { value: text, cursor: characters(text).length } : current,
+        );
+    });
   }
 
   useInput((input, key) => {

@@ -91,10 +91,11 @@ Both front ends accept local files as task attachments:
   that directory is gitignored.
 
 Attachments are sent as local paths, not as file contents. The model reads them
-on demand with `read_file`, `read_pdf`, or `shell`. Images also keep the existing
-inline image path when the Provider accepts image content. PDFs are read with
-`read_pdf`, which uses `pdftotext`; if it is unavailable, the tool fails closed
-and the model can fall back to shell extraction.
+on demand with `read_file`, `read_pdf`, or `shell`. Images use the existing
+inline image path when the Provider accepts image content. PDFs are sent as a
+native document block when the selected protocol and known model capability
+support it; otherwise the model reads them with `read_pdf`, which uses
+`pdftotext` and fails closed when the tool is unavailable.
 
 ## Browser interface
 

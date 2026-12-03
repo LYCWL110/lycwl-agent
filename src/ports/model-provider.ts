@@ -64,8 +64,21 @@ export type ProviderImage = Readonly<{
   base64: string;
 }>;
 
+/** A native document block. Currently only PDFs are implemented. */
+export type ProviderDocument = Readonly<{
+  name: string;
+  mediaType: "application/pdf";
+  /** Base64 of the raw PDF bytes, without a data-URL prefix. */
+  base64: string;
+}>;
+
 export type ProviderConversationItem =
-  | Readonly<{ kind: "user"; text: string; images?: readonly ProviderImage[] }>
+  | Readonly<{
+      kind: "user";
+      text: string;
+      images?: readonly ProviderImage[];
+      documents?: readonly ProviderDocument[];
+    }>
   | Readonly<{
       kind: "assistant";
       text: string | null;

@@ -36,6 +36,8 @@ export class OpenAiChatProvider {
     async complete(request) {
         if (request.signal?.aborted)
             return { kind: "cancelled", safeCode: "provider_cancelled" };
+        if (request.conversation.some((item) => item.kind === "user" && (item.documents?.length ?? 0) > 0))
+            return { kind: "invalid_response", safeCode: "openai_chat_document_unsupported" };
         const apiKey = await this.#resolveKey();
         if (apiKey === null) {
             return { kind: "authentication_failure", safeCode: "openai_chat_key_not_configured" };

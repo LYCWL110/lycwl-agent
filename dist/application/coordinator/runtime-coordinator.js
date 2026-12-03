@@ -442,9 +442,16 @@ export class RuntimeCoordinator {
                 ...(skillBlock === null ? [] : [{ kind: "user", text: skillBlock }]),
                 // Images ride on the task turn, not on a separate one: the model must read
                 // them as part of the request, and a separate turn would be a second task.
-                options.images === undefined || options.images.length === 0
-                    ? { kind: "user", text: input }
-                    : { kind: "user", text: input, images: options.images },
+                {
+                    kind: "user",
+                    text: input,
+                    ...(options.images === undefined || options.images.length === 0
+                        ? {}
+                        : { images: options.images }),
+                    ...(options.documents === undefined || options.documents.length === 0
+                        ? {}
+                        : { documents: options.documents }),
+                },
             ],
             inputQueue: emptyRunInputQueue(),
             nextAcceptedSeq: 1,

@@ -29,6 +29,10 @@ export type StartTuiOptions = Readonly<{
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
   >;
+  /** Resolve attached paths into native document blocks when the model accepts them. */
+  prepareDocuments?: (
+    paths: readonly string[],
+  ) => Promise<readonly import("../ports/model-provider.ts").ProviderDocument[]>;
   /** Injected terminal streams/mount for lifecycle verification. */
   mount?: (element: ReactElement, options: RenderOptions) => Pick<Instance, "rerender" | "unmount">;
 }>;
@@ -114,16 +118,19 @@ export function startTui(
       onSessionDelete: (sessionId) => {
         void controller.deleteSession(sessionId).then(refresh);
       },
-      onSubmit: (text, images) => {
-        return controller.submit(text, images).then((accepted) => {
-          const request = controller.takeNavigationRequest();
-          if (request !== null) {
-            void closeSession(request);
-            return;
-          }
-          refresh();
+      onSubmit: async (text, images, attachmentPaths) => {
+        const documents =
+          attachmentPaths === undefined || options.prepareDocuments === undefined
+            ? undefined
+            : await options.prepareDocuments(attachmentPaths);
+        const accepted = await controller.submit(text, images, documents);
+        const request = controller.takeNavigationRequest();
+        if (request !== null) {
+          await closeSession(request);
           return accepted;
-        });
+        }
+        refresh();
+        return accepted;
       },
       onApprove: () => {
         void controller.approve().then(refresh);

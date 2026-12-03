@@ -11,8 +11,10 @@
  * state-changing requests must not carry a foreign `Origin` (cross-site POST), and
  * the JSON body is bounded because images travel base64 inline.
  */
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { renderAttachmentBlock } from "../domain/attachment/attachment.js";
+import { supportsNativeInput } from "../domain/attachment/capabilities.js";
 import { isContextWindow } from "../domain/config/model-context.js";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
@@ -441,7 +443,17 @@ export async function startWebServer(options) {
             sendFailure(response, 400, "bad_request", attachmentRefs.message);
             return;
         }
+        const configuration = options.configuration === undefined ? null : await options.configuration.read();
+        if (configuration?.configured === true &&
+            configuration.protocol !== null &&
+            configuration.model !== null &&
+            (images.images?.length ?? 0) > 0 &&
+            !supportsNativeInput(configuration.protocol, configuration.model, "image")) {
+            sendFailure(response, 400, "bad_request", "当前模型未声明图片输入能力；请移除图片或切换支持视觉的模型");
+            return;
+        }
         let finalText = text;
+        const documents = [];
         if (attachmentRefs.paths.length > 0) {
             if (options.attachments === undefined) {
                 sendFailure(response, 501, "unsupported", "attachments are unavailable");
@@ -461,8 +473,30 @@ export async function startWebServer(options) {
             const block = renderAttachmentBlock(resolved);
             finalText =
                 block === null ? text : text.trim().length === 0 ? block : `${text.trim()}\n\n${block}`;
+            if (configuration?.configured === true &&
+                configuration.protocol !== null &&
+                configuration.model !== null) {
+                for (const attachment of resolved) {
+                    if (attachment.kind !== "pdf" ||
+                        attachment.bytes > 8 * 1024 * 1024 ||
+                        !supportsNativeInput(configuration.protocol, configuration.model, "pdf"))
+                        continue;
+                    try {
+                        documents.push({
+                            name: attachment.name,
+                            mediaType: "application/pdf",
+                            base64: (await readFile(attachment.path)).toString("base64"),
+                        });
+                    }
+                    catch {
+                        // The path block remains; the model can use read_pdf instead.
+                    }
+                }
+            }
         }
-        const run = options.host.current().controller.submit(finalText, images.images);
+        const run = options.host
+            .current()
+            .controller.submit(finalText, images.images, documents.length === 0 ? undefined : documents);
         // The Run outlives this request: its progress is delivered by SSE, exactly
         // like the terminal's composer, so the response must not wait for the result.
         void run.catch((error) => {

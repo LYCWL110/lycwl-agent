@@ -102,6 +102,25 @@ describe("openai responses request construction", () => {
     });
   });
 
+  it("carries a PDF as an input_file part", () => {
+    const conversation: readonly ProviderConversationItem[] = [
+      {
+        kind: "user",
+        text: "summarize",
+        documents: [{ name: "report.pdf", mediaType: "application/pdf", base64: "JVBERi0=" }],
+      },
+    ];
+    const body = buildResponsesRequestBody(BASE, conversation);
+    const input = body["input"] as readonly Record<string, unknown>[];
+    const content = input[0]?.["content"] as readonly Record<string, unknown>[];
+    assert.deepEqual(content[0], {
+      type: "input_file",
+      filename: "report.pdf",
+      file_data: "data:application/pdf;base64,JVBERi0=",
+    });
+    assert.deepEqual(content[1], { type: "input_text", text: "summarize" });
+  });
+
   it("renders a function call as its own item with string arguments", () => {
     const conversation: readonly ProviderConversationItem[] = [
       {

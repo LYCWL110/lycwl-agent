@@ -59,6 +59,7 @@ import type {
   ModelProvider,
   ProviderConversationItem,
   ProviderDelta,
+  ProviderDocument,
   ProviderImage,
   ProviderToolCall,
   ProviderToolDefinition,
@@ -882,7 +883,11 @@ export class RuntimeCoordinator {
    */
   run(
     input: string,
-    options: Readonly<{ skillId?: string; images?: readonly ProviderImage[] }> = {},
+    options: Readonly<{
+      skillId?: string;
+      images?: readonly ProviderImage[];
+      documents?: readonly ProviderDocument[];
+    }> = {},
   ): Promise<CoordinatorResult> {
     if (this.#closing !== null) return Promise.reject(new Error("session_closed"));
     if (this.#persistenceFailed) return Promise.reject(new Error("session_persistence_failed"));
@@ -899,7 +904,11 @@ export class RuntimeCoordinator {
 
   async #startRun(
     input: string,
-    options: Readonly<{ skillId?: string; images?: readonly ProviderImage[] }>,
+    options: Readonly<{
+      skillId?: string;
+      images?: readonly ProviderImage[];
+      documents?: readonly ProviderDocument[];
+    }>,
   ): Promise<CoordinatorResult> {
     const projectContext = this.#deps.projectContext;
 
@@ -942,9 +951,16 @@ export class RuntimeCoordinator {
         ...(skillBlock === null ? [] : [{ kind: "user" as const, text: skillBlock }]),
         // Images ride on the task turn, not on a separate one: the model must read
         // them as part of the request, and a separate turn would be a second task.
-        options.images === undefined || options.images.length === 0
-          ? { kind: "user", text: input }
-          : { kind: "user", text: input, images: options.images },
+        {
+          kind: "user",
+          text: input,
+          ...(options.images === undefined || options.images.length === 0
+            ? {}
+            : { images: options.images }),
+          ...(options.documents === undefined || options.documents.length === 0
+            ? {}
+            : { documents: options.documents }),
+        },
       ],
       inputQueue: emptyRunInputQueue(),
       nextAcceptedSeq: 1,

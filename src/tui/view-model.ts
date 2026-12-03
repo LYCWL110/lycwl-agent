@@ -7,7 +7,7 @@ import { isSessionId } from "../domain/identity/session-id.ts";
 import type { MemoryEntry, MemoryType } from "../domain/memory/memory.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
 import type { InternalEvent } from "../ports/event-log.ts";
-import type { ProviderImage } from "../ports/model-provider.ts";
+import type { ProviderDocument, ProviderImage } from "../ports/model-provider.ts";
 
 /**
  * TUI view model (V1_DESIGN_SUPPLEMENTS S02). The TUI reads projections and
@@ -540,6 +540,8 @@ export type ComposerIntent =
       skillId?: string;
       /** Images to attach to the task turn. */
       images?: readonly ProviderImage[];
+      /** Native document blocks to attach to the task turn. */
+      documents?: readonly ProviderDocument[];
     }>
   | Readonly<{ kind: "queue_input"; text: string }>
   | Readonly<{ kind: "withdraw"; inputId: string }>
@@ -619,6 +621,7 @@ export function interpretComposer(
    * attached image on a command is refused rather than silently dropped.
    */
   images?: readonly ProviderImage[],
+  documents?: readonly ProviderDocument[],
 ): ComposerIntent {
   const trimmed = text.trim();
   if (trimmed.length === 0) return { kind: "reject", reason: "empty" };
@@ -719,9 +722,12 @@ export function interpretComposer(
     return { kind: "queue_input", text: trimmed };
   }
   if (view.runStatus === "waiting") return { kind: "reject", reason: "run_active" };
-  return images === undefined || images.length === 0
-    ? { kind: "start_run", text: trimmed }
-    : { kind: "start_run", text: trimmed, images };
+  return {
+    kind: "start_run",
+    text: trimmed,
+    ...(images === undefined || images.length === 0 ? {} : { images }),
+    ...(documents === undefined || documents.length === 0 ? {} : { documents }),
+  };
 }
 
 /**

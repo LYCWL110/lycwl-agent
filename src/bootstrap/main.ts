@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.ts";
 import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-list.ts";
 import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
+import { supportsNativeInput } from "../domain/attachment/capabilities.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readMcpServerEntries } from "../domain/config/mcp-edit.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
@@ -14,6 +15,7 @@ import { filterChildEnvironment } from "../domain/process/shell.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
+import { createAttachmentStore } from "./attachment-store.ts";
 import { hasProvider, startConfigFlow } from "./config-flow.ts";
 import { saveMcpChange } from "./mcp-save.ts";
 import { permissionModeFromArgs } from "./permission-mode.ts";
@@ -429,6 +431,30 @@ async function startSession(): Promise<void> {
     {
       ...(chosen.kind === "real" ? { modelLabel: chosen.config.model } : {}),
       readClipboardImage: () => clipboardReader.readImage(),
+      prepareDocuments: async (paths) => {
+        if (chosen.kind !== "real") return [];
+        const store = createAttachmentStore({ workspaceRoot: process.cwd() });
+        const documents: import("../ports/model-provider.ts").ProviderDocument[] = [];
+        for (const requested of paths) {
+          try {
+            const attachment = await store.fromPath(requested, sessionId);
+            if (
+              attachment.kind !== "pdf" ||
+              attachment.bytes > 8 * 1024 * 1024 ||
+              !supportsNativeInput(chosen.config.protocol, chosen.config.model, "pdf")
+            )
+              continue;
+            documents.push({
+              name: attachment.name,
+              mediaType: "application/pdf",
+              base64: (await readFile(attachment.path)).toString("base64"),
+            });
+          } catch {
+            // The path block remains; read_pdf can handle it on demand.
+          }
+        }
+        return documents;
+      },
       modeLabel: permissionMode,
       onConfigRequest: openConfig,
       sessionId,

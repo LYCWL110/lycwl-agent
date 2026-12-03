@@ -378,10 +378,10 @@ export function createTuiController(deps) {
             atCompaction: meter.atCompaction,
         };
     }
-    async function submit(text, images) {
+    async function submit(text, images, documents) {
         if (closing !== null || navigation !== null || checkingSession)
             return;
-        const intent = interpretComposer(view(), text, undefined, images);
+        const intent = interpretComposer(view(), text, undefined, images, documents);
         draft = "";
         commandNotice = null;
         if (intent.kind === "reject") {
@@ -553,11 +553,13 @@ export function createTuiController(deps) {
         safeCode = null;
         // Pasted images already carry their bytes, so there is nothing to read here.
         const attached = intent.images;
-        const run = intent.skillId === undefined && attached === undefined
+        const documentBlocks = intent.documents;
+        const run = intent.skillId === undefined && attached === undefined && documentBlocks === undefined
             ? deps.coordinator.run(intent.text)
             : deps.coordinator.run(intent.text, {
                 ...(intent.skillId === undefined ? {} : { skillId: intent.skillId }),
                 ...(attached === undefined ? {} : { images: attached }),
+                ...(documentBlocks === undefined ? {} : { documents: documentBlocks }),
             });
         activeRun = run;
         const result = await run;

@@ -82,16 +82,18 @@ export function startTui(controller, options = {}) {
         onSessionDelete: (sessionId) => {
             void controller.deleteSession(sessionId).then(refresh);
         },
-        onSubmit: (text, images) => {
-            return controller.submit(text, images).then((accepted) => {
-                const request = controller.takeNavigationRequest();
-                if (request !== null) {
-                    void closeSession(request);
-                    return;
-                }
-                refresh();
+        onSubmit: async (text, images, attachmentPaths) => {
+            const documents = attachmentPaths === undefined || options.prepareDocuments === undefined
+                ? undefined
+                : await options.prepareDocuments(attachmentPaths);
+            const accepted = await controller.submit(text, images, documents);
+            const request = controller.takeNavigationRequest();
+            if (request !== null) {
+                await closeSession(request);
                 return accepted;
-            });
+            }
+            refresh();
+            return accepted;
         },
         onApprove: () => {
             void controller.approve().then(refresh);

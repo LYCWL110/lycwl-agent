@@ -174,7 +174,9 @@ a chip never deletes the underlying file.
 revalidates every path, then appends an `[attached files]` block to the user
 message. File bytes are not injected as text; the model reads them with
 `read_file`, `read_pdf` or `shell`. Images may still be sent inline through the
-existing `images` field.
+existing `images` field. A PDF is additionally sent as a native document block
+when the selected protocol and conservative model capability table support it
+and the file is at most 8 MiB.
 
 ## `WebState` shape
 

@@ -36,9 +36,11 @@ Attachments no longer inflate context until the model asks for them, and a PDF c
 be read page by page. The model must make a second tool call to see content, which
 is the intended tradeoff.
 
-Native PDF/document input is not part of this decision. The path plus `read_pdf`
-route works for every Provider, but a Provider that can consume PDFs directly
-still gets a tool round trip instead of a native document block.
+Native PDF input is capability-gated: Anthropic Messages and OpenAI Responses
+models in the local static table receive a `document` or `input_file` block when
+the PDF is at most 8 MiB; every other model gets the path and `read_pdf`.
+Model capability is intentionally conservative: unknown models are text-only,
+and PDF support is never inferred from image support.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
 they must be cleaned up separately when a session is deleted. The TUI's original

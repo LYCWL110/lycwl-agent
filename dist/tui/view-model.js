@@ -388,7 +388,7 @@ export function interpretComposer(view, text, options = { activeRunAcceptsInput:
  * must read them as part of the request. A slash command is text-only, so an
  * attached image on a command is refused rather than silently dropped.
  */
-images) {
+images, documents) {
     const trimmed = text.trim();
     if (trimmed.length === 0)
         return { kind: "reject", reason: "empty" };
@@ -496,9 +496,12 @@ images) {
     }
     if (view.runStatus === "waiting")
         return { kind: "reject", reason: "run_active" };
-    return images === undefined || images.length === 0
-        ? { kind: "start_run", text: trimmed }
-        : { kind: "start_run", text: trimmed, images };
+    return {
+        kind: "start_run",
+        text: trimmed,
+        ...(images === undefined || images.length === 0 ? {} : { images }),
+        ...(documents === undefined || documents.length === 0 ? {} : { documents }),
+    };
 }
 export function panelActionKeepsWait(action) {
     return action === "close" || action === "open";
