@@ -102,7 +102,8 @@ Both front ends accept local files as task attachments:
   native/path delivery hint. Managed copies are removed when their Session is
   deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
   override the default 512 MiB quota and 30-day expiry.
-  `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit.
+  `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit, and
+  `LYCWL_OCR_LANG` selects the tesseract language for `read_pdf` OCR.
 
 Attachments are sent as local paths, not as file contents. Attachment metadata
 is recorded on the Run's `run_started` event so a resumed Session can see what
@@ -112,7 +113,9 @@ or unsafe files. The model reads contents on demand with `read_file`, `read_pdf`
 inline image path when the Provider accepts image content. PDFs are sent as a
 native document block when the selected protocol supports it and the models.dev
 catalog declares PDF input for that exact model; unknown models use the path
-plus `read_pdf`. If a Provider rejects the native media with a media-specific
+plus `read_pdf`. Scanned PDFs can opt into OCR with `ocr: true` when
+`pdftoppm` and `tesseract` are installed; each call is capped at 8 pages.
+If a Provider rejects the native media with a media-specific
 4xx, the request is retried once without native attachments and keeps the paths. The catalog is cached under the state directory for offline
 use and refreshed on startup when no cache exists.
 

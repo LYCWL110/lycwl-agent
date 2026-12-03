@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type {
   ToolDefinition,
   ToolExecutionRequest,
@@ -15,6 +17,7 @@ import { extractPdfText, type JsPdfText } from "./pdf-js.ts";
 const OUTPUT_MAX_CHARS = 20_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const RUN_TIMEOUT_MS = 30_000;
+const MAX_OCR_PAGES = 8;
 
 export type PdfCommandResult = Readonly<{
   code: number;
@@ -26,6 +29,8 @@ export type PdfToolDependencies = Readonly<{
   workspaceRoot: string;
   /** Injected so tests do not need a system pdftotext. */
   run?: (command: string, args: readonly string[]) => Promise<PdfCommandResult>;
+  /** Inject OCR for the no-text case; defaults to pdftoppm + tesseract. */
+  ocr?: (file: string, first: number, last: number) => Promise<string>;
 }>;
 
 export const READ_PDF_DEFINITION: ToolDefinition = {
@@ -38,6 +43,7 @@ export const READ_PDF_DEFINITION: ToolDefinition = {
 
 export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecutor {
   const run = dependencies.run ?? runPdfCommand;
+  const ocr = dependencies.ocr ?? runPdfOcr;
   return {
     getDefinition(toolName: string): ToolDefinition | null {
       return toolName === READ_PDF_DEFINITION.name ? READ_PDF_DEFINITION : null;
@@ -129,12 +135,39 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
       if (text === null) {
         return { status: "failed", safeCode: failureCode, text: null };
       }
+      let ocrUsed = false;
+      let ocrLimited = false;
       if (text.length === 0) {
-        return {
-          status: "failed",
-          safeCode: "pdf_no_text",
-          text: "read_pdf: no extractable text; the PDF may be scanned. OCR is not run automatically.",
-        };
+        if (parsed.value.ocr !== true) {
+          return {
+            status: "failed",
+            safeCode: "pdf_no_text",
+            text: "read_pdf: no extractable text; the PDF may be scanned. Retry with ocr:true to render and OCR the pages.",
+          };
+        }
+        const first = range.first ?? 1;
+        const requestedLast = range.last ?? pages ?? first + MAX_OCR_PAGES - 1;
+        const last = Math.min(requestedLast, first + MAX_OCR_PAGES - 1);
+        ocrLimited = last < requestedLast;
+        try {
+          text = (await ocr(resolved.value.absolutePath, first, last)).trim();
+          ocrUsed = true;
+        } catch (error) {
+          const code =
+            typeof error === "object" && error !== null && "code" in error ? error.code : null;
+          return {
+            status: "failed",
+            safeCode: code === "ENOENT" ? "ocr_tool_unavailable" : "ocr_failed",
+            text: null,
+          };
+        }
+        if (text.length === 0) {
+          return {
+            status: "failed",
+            safeCode: "pdf_no_text",
+            text: "read_pdf: OCR produced no text for the selected pages.",
+          };
+        }
       }
       const bounded =
         text.length > OUTPUT_MAX_CHARS
@@ -145,6 +178,9 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
         text: [
           `read_pdf: ${resolved.value.absolutePath}`,
           `pages ${range.first ?? 1}-${range.last ?? pages ?? "end"} of ${pages ?? "unknown"}`,
+          ...(ocrUsed
+            ? [`method ocr${ocrLimited ? ` (limited to ${MAX_OCR_PAGES} pages per call)` : ""}`]
+            : []),
           `bytes ${info.size}`,
           bounded,
         ].join("\n"),
@@ -154,7 +190,10 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
 }
 
 type ParsedArguments =
-  | Readonly<{ ok: true; value: Readonly<{ path: string; pages?: string; info?: boolean }> }>
+  | Readonly<{
+      ok: true;
+      value: Readonly<{ path: string; pages?: string; info?: boolean; ocr?: boolean }>;
+    }>
   | Readonly<{ ok: false; code: string }>;
 
 function parseArguments(input: unknown): ParsedArguments {
@@ -170,12 +209,16 @@ function parseArguments(input: unknown): ParsedArguments {
   const info = record["info"];
   if (info !== undefined && typeof info !== "boolean")
     return { ok: false, code: "invalid_arguments" };
+  const ocr = record["ocr"];
+  if (ocr !== undefined && typeof ocr !== "boolean")
+    return { ok: false, code: "invalid_arguments" };
   return {
     ok: true,
     value: {
       path: requested,
       ...(pages === undefined ? {} : { pages: pages as string }),
       ...(info === undefined ? {} : { info: info as boolean }),
+      ...(ocr === undefined ? {} : { ocr: ocr as boolean }),
     },
   };
 }
@@ -244,6 +287,58 @@ function runPdfCommand(command: string, args: readonly string[]): Promise<PdfCom
           return;
         }
         resolve({ code: 0, stdout, stderr });
+      },
+    );
+  });
+}
+
+/** Render the selected pages with pdftoppm and OCR each with tesseract. */
+async function runPdfOcr(file: string, first: number, last: number): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), "lycwl-ocr-"));
+  const language = process.env["LYCWL_OCR_LANG"]?.trim() ?? "";
+  try {
+    const pages: string[] = [];
+    for (let page = first; page <= last; page += 1) {
+      const prefix = path.join(directory, `page-${page}`);
+      await execPdfCommand("pdftoppm", [
+        "-r",
+        "150",
+        "-png",
+        "-f",
+        String(page),
+        "-l",
+        String(page),
+        "-singlefile",
+        file,
+        prefix,
+      ]);
+      pages.push(
+        await execPdfCommand("tesseract", [
+          `${prefix}.png`,
+          "stdout",
+          "-l",
+          language.length > 0 ? language : "eng",
+        ]),
+      );
+    }
+    return pages.join("\n\n");
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function execPdfCommand(command: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      command,
+      [...args],
+      { encoding: "utf8", timeout: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error === null) {
+          resolve(stdout);
+          return;
+        }
+        reject(error);
       },
     );
   });

@@ -41,7 +41,10 @@ still store the uploaded bytes and hand the model a real path to that copy.
   ranges included. When those binaries are absent it falls back to a built-in
   parser that inflates FlateDecode streams and honours ToUnicode CMaps; it does
   not render pages. It is read-only, workspace-scoped, and fails closed with
-  `pdf_tool_unavailable` or `pdf_no_text`; OCR and rendering are not automatic.
+  `pdf_tool_unavailable` or `pdf_no_text`. OCR is opt-in with `ocr: true`, renders
+  at most 8 pages through `pdftoppm` and `tesseract`, and reports
+  `ocr_tool_unavailable` when either tool is missing. `LYCWL_OCR_LANG` selects
+  the tesseract language (default `eng`).
 - Images continue to use the existing structured image input where the Provider
   supports it. Non-image attachments are never base64-encoded into prompt text.
 

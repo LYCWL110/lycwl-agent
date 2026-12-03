@@ -131,6 +131,79 @@ describe("read_pdf tool", () => {
     });
   });
 
+  it("runs OCR only when requested and passes the page range", async () => {
+    await withWorkspace(async (root) => {
+      let received: readonly number[] | null = null;
+      const tool = createReadPdfTool({
+        workspaceRoot: root,
+        run: fakeRun({
+          pdfinfo: { code: 0, stdout: "Pages: 2\n", stderr: "" },
+          pdftotext: { code: 0, stdout: "   \n", stderr: "" },
+        }),
+        ocr: async (_file, first, last) => {
+          received = [first, last];
+          return "scanned page text";
+        },
+      });
+      const result = await tool.execute({
+        toolCallId: "call-ocr",
+        toolName: "read_pdf",
+        arguments: { path: "doc.pdf", pages: "2", ocr: true },
+      });
+      assert.equal(result.status, "succeeded");
+      assert.deepEqual(received, [2, 2]);
+      assert.match(result.text ?? "", /pages 2-2 of 2/u);
+      assert.match(result.text ?? "", /method ocr/u);
+      assert.match(result.text ?? "", /scanned page text/u);
+    });
+  });
+
+  it("does not call OCR when a text layer exists", async () => {
+    await withWorkspace(async (root) => {
+      let called = false;
+      const tool = createReadPdfTool({
+        workspaceRoot: root,
+        run: fakeRun({
+          pdfinfo: { code: 0, stdout: "Pages: 1\n", stderr: "" },
+          pdftotext: { code: 0, stdout: "real text", stderr: "" },
+        }),
+        ocr: async () => {
+          called = true;
+          return "ocr text";
+        },
+      });
+      const result = await tool.execute({
+        toolCallId: "call-ocr-skip",
+        toolName: "read_pdf",
+        arguments: { path: "doc.pdf", ocr: true },
+      });
+      assert.equal(result.status, "succeeded");
+      assert.equal(called, false);
+    });
+  });
+
+  it("reports OCR tools that are unavailable", async () => {
+    await withWorkspace(async (root) => {
+      const tool = createReadPdfTool({
+        workspaceRoot: root,
+        run: fakeRun({
+          pdfinfo: { code: 0, stdout: "Pages: 1\n", stderr: "" },
+          pdftotext: { code: 0, stdout: "", stderr: "" },
+        }),
+        ocr: async () => {
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        },
+      });
+      const result = await tool.execute({
+        toolCallId: "call-ocr-missing",
+        toolName: "read_pdf",
+        arguments: { path: "doc.pdf", ocr: true },
+      });
+      assert.equal(result.status, "failed");
+      assert.equal(result.safeCode, "ocr_tool_unavailable");
+    });
+  });
+
   it("fails closed when pdftotext is unavailable", async () => {
     await withWorkspace(async (root) => {
       const tool = createReadPdfTool({

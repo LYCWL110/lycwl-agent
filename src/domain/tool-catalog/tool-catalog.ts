@@ -97,7 +97,7 @@ export const TOOL_CATALOG: readonly CatalogEntry[] = Object.freeze([
     description:
       "Extract text from a PDF inside the workspace. Returns page count, the selected page range, " +
       "and bounded text; set info=true to inspect only metadata. Scanned PDFs without a text layer " +
-      "return pdf_no_text; OCR and page rendering are not performed automatically.",
+      "return pdf_no_text unless ocr=true is set, which renders and OCRs at most 8 pages.",
     inputSchema: {
       type: "object",
       properties: {
@@ -112,6 +112,11 @@ export const TOOL_CATALOG: readonly CatalogEntry[] = Object.freeze([
         info: {
           type: "boolean",
           description: "Return page count and byte size without extracting text.",
+        },
+        ocr: {
+          type: "boolean",
+          description:
+            "Render and OCR pages when pdftotext finds no text. Requires pdftoppm and tesseract.",
         },
       },
       required: ["path"],
