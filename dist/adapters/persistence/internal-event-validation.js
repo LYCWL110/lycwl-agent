@@ -298,7 +298,21 @@ const payloadChecks = {
         decision: oneOf("approved", "denied", "cancelled", "invalidated"),
         commandId: nullable(id),
     }),
-    run_started: object({ kind: text, input: text }),
+    run_started: object({ kind: text, input: text }, {
+        attachments: array(object({
+            id: id,
+            name: text,
+            path: text,
+            mediaType: text,
+            bytes: integer,
+            kind: oneOf("image", "pdf", "text", "binary"),
+        }, {
+            source: oneOf("user", "upload"),
+            sessionId: id,
+            createdAt: text,
+            ownership: oneOf("original", "managed"),
+        })),
+    }),
     run_model_binding: object({
         kind: text,
         providerId: id,

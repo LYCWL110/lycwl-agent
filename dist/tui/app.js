@@ -189,9 +189,17 @@ export function App(props) {
             setScroll(null);
             return;
         }
-        if (trimmed.toLowerCase() === "/detach") {
-            setAttachedFiles([]);
-            setImageNotice("attachments cleared");
+        const detach = /^\/detach(?:\s+(\d+))?$/iu.exec(trimmed);
+        if (detach !== null) {
+            const index = detach[1] === undefined ? 0 : Number(detach[1]);
+            if (index === 0) {
+                setAttachedFiles([]);
+                setImageNotice("attachments cleared");
+            }
+            else {
+                setAttachedFiles((current) => current.filter((_, position) => position !== index - 1));
+                setImageNotice(`removed attachment ${index}`);
+            }
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
             return;
@@ -205,7 +213,7 @@ export function App(props) {
         setAttachedFiles([]);
         setImageNotice(null);
         setScroll(null);
-        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path))).then((accepted) => {
+        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path), files.length === 0 ? undefined : files)).then((accepted) => {
             if (accepted === false)
                 setEditor((current) => current.value === "" ? { value: text, cursor: characters(text).length } : current);
         });
@@ -262,6 +270,9 @@ export function App(props) {
             void read().then((result) => {
                 if (result.kind === "image") {
                     setPastedImages((current) => [...current, result.image]);
+                    if (result.attachment !== undefined) {
+                        setAttachedFiles((current) => [...current, result.attachment]);
+                    }
                     setImageNotice(null);
                     return;
                 }

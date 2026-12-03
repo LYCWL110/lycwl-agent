@@ -84,16 +84,19 @@ is never extracted from a conversation automatically.
 
 Both front ends accept local files as task attachments:
 
-- TUI: `/attach <path>` adds a path; `/detach` clears them. `Ctrl+V` still
-  pastes clipboard images.
+- TUI: `/attach <path>` adds a path; `/detach` clears them, and
+  `/detach <index>` removes one. `Ctrl+V` pastes clipboard images and stores the
+  bytes as a managed copy so a path fallback exists.
 - Web: the paperclip uploads a file, and the folder button accepts a workspace
   path. Uploaded files are stored under `.lycwl/attachments` in the workspace;
   that directory is gitignored. Managed copies are removed when their Session is
   deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
   override the default 512 MiB quota and 30-day expiry.
 
-Attachments are sent as local paths, not as file contents. The model reads them
-on demand with `read_file`, `read_pdf`, or `shell`. Images use the existing
+Attachments are sent as local paths, not as file contents. Attachment metadata
+is recorded on the Run's `run_started` event so a resumed Session can see what
+was attached. The model reads contents on demand with `read_file`, `read_pdf`,
+or `shell`. Images use the existing
 inline image path when the Provider accepts image content. PDFs are sent as a
 native document block when the selected protocol supports it and the models.dev
 catalog declares PDF input for that exact model; unknown models use the path

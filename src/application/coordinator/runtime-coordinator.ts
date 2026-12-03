@@ -1,3 +1,4 @@
+import type { Attachment } from "../../domain/attachment/attachment.ts";
 import type { CompactionArtifact } from "../../domain/context/compaction.ts";
 import {
   type ContextBudget,
@@ -887,6 +888,7 @@ export class RuntimeCoordinator {
       skillId?: string;
       images?: readonly ProviderImage[];
       documents?: readonly ProviderDocument[];
+      attachments?: readonly Attachment[];
     }> = {},
   ): Promise<CoordinatorResult> {
     if (this.#closing !== null) return Promise.reject(new Error("session_closed"));
@@ -908,6 +910,7 @@ export class RuntimeCoordinator {
       skillId?: string;
       images?: readonly ProviderImage[];
       documents?: readonly ProviderDocument[];
+      attachments?: readonly Attachment[];
     }>,
   ): Promise<CoordinatorResult> {
     const projectContext = this.#deps.projectContext;
@@ -997,7 +1000,13 @@ export class RuntimeCoordinator {
     this.#activeContext = context;
     try {
       await this.#deps.refreshOwnedKeys?.();
-      await this.#record(context, "run_started", { kind: "run_started", input });
+      await this.#record(context, "run_started", {
+        kind: "run_started",
+        input,
+        ...(options.attachments === undefined || options.attachments.length === 0
+          ? {}
+          : { attachments: options.attachments }),
+      });
       const binding = this.#deps.runBinding;
       if (binding !== undefined) {
         await this.#record(context, "run_model_binding", {

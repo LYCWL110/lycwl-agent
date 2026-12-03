@@ -2478,6 +2478,14 @@ function wireEvents() {
   dom.attachPathBtn.addEventListener("click", () => {
     void addPathAttachment();
   });
+  dom.composer.addEventListener("dragover", (event) => {
+    event.preventDefault();
+  });
+  dom.composer.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const files = event.dataTransfer === null ? [] : [...event.dataTransfer.files];
+    if (files.length > 0) void addFiles(files);
+  });
   dom.imageInput.addEventListener("change", () => {
     const files = dom.imageInput.files === null ? [] : [...dom.imageInput.files];
     dom.imageInput.value = "";

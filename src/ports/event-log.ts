@@ -1,3 +1,4 @@
+import type { Attachment } from "../domain/attachment/attachment.ts";
 import type { AttachmentEvidence } from "../domain/evidence/evidence-ref.ts";
 import type { ToolEvidence } from "../domain/evidence/tool-evidence.ts";
 import type { ReportSnapshot } from "../domain/evidence/verification.ts";
@@ -109,7 +110,12 @@ export type InternalEventPayload =
       decision: "approved" | "denied" | "cancelled" | "invalidated";
       commandId: string | null;
     }>
-  | Readonly<{ kind: "run_started"; input: string }>
+  | Readonly<{
+      kind: "run_started";
+      input: string;
+      /** Paths and ownership for attachments carried by this task. */
+      attachments?: readonly Attachment[];
+    }>
   | Readonly<{
       kind: "run_model_binding";
       providerId: string;

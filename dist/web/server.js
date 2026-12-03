@@ -455,12 +455,12 @@ export async function startWebServer(options) {
         }
         let finalText = text;
         const documents = [];
+        const resolved = [];
         if (attachmentRefs.paths.length > 0) {
             if (options.attachments === undefined) {
                 sendFailure(response, 501, "unsupported", "attachments are unavailable");
                 return;
             }
-            const resolved = [];
             try {
                 for (const requested of attachmentRefs.paths) {
                     resolved.push(await options.attachments.fromPath(requested, options.host.current().sessionId));
@@ -497,7 +497,7 @@ export async function startWebServer(options) {
         }
         const run = options.host
             .current()
-            .controller.submit(finalText, images.images, documents.length === 0 ? undefined : documents);
+            .controller.submit(finalText, images.images, documents.length === 0 ? undefined : documents, resolved.length === 0 ? undefined : resolved);
         // The Run outlives this request: its progress is delivered by SSE, exactly
         // like the terminal's composer, so the response must not wait for the result.
         void run.catch((error) => {

@@ -378,7 +378,7 @@ export function createTuiController(deps) {
             atCompaction: meter.atCompaction,
         };
     }
-    async function submit(text, images, documents) {
+    async function submit(text, images, documents, attachments) {
         if (closing !== null || navigation !== null || checkingSession)
             return;
         const intent = interpretComposer(view(), text, undefined, images, documents);
@@ -554,12 +554,16 @@ export function createTuiController(deps) {
         // Pasted images already carry their bytes, so there is nothing to read here.
         const attached = intent.images;
         const documentBlocks = intent.documents;
-        const run = intent.skillId === undefined && attached === undefined && documentBlocks === undefined
+        const run = intent.skillId === undefined &&
+            attached === undefined &&
+            documentBlocks === undefined &&
+            attachments === undefined
             ? deps.coordinator.run(intent.text)
             : deps.coordinator.run(intent.text, {
                 ...(intent.skillId === undefined ? {} : { skillId: intent.skillId }),
                 ...(attached === undefined ? {} : { images: attached }),
                 ...(documentBlocks === undefined ? {} : { documents: documentBlocks }),
+                ...(attachments === undefined ? {} : { attachments }),
             });
         activeRun = run;
         const result = await run;

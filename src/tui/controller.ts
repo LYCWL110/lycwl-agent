@@ -3,6 +3,7 @@ import type {
   QueueInputOutcome,
   RuntimeCoordinator,
 } from "../application/coordinator/runtime-coordinator.ts";
+import type { Attachment } from "../domain/attachment/attachment.ts";
 import { readContextMeter } from "../domain/context/context-meter.ts";
 import { type MemoryEntry, purgeExpiredMemory } from "../domain/memory/memory.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
@@ -118,6 +119,7 @@ export type TuiController = Readonly<{
     text: string,
     images?: readonly ProviderImage[],
     documents?: readonly ProviderDocument[],
+    attachments?: readonly Attachment[],
   ) => Promise<boolean | undefined>;
   approve: () => Promise<void>;
   deny: () => Promise<void>;
@@ -531,6 +533,7 @@ export function createTuiController(deps: TuiSessionDeps): TuiController {
     text: string,
     images?: readonly ProviderImage[],
     documents?: readonly ProviderDocument[],
+    attachments?: readonly Attachment[],
   ): Promise<boolean | undefined> {
     if (closing !== null || navigation !== null || checkingSession) return;
     const intent = interpretComposer(view(), text, undefined, images, documents);
@@ -701,12 +704,16 @@ export function createTuiController(deps: TuiSessionDeps): TuiController {
     const attached = intent.images;
     const documentBlocks = intent.documents;
     const run =
-      intent.skillId === undefined && attached === undefined && documentBlocks === undefined
+      intent.skillId === undefined &&
+      attached === undefined &&
+      documentBlocks === undefined &&
+      attachments === undefined
         ? deps.coordinator.run(intent.text)
         : deps.coordinator.run(intent.text, {
             ...(intent.skillId === undefined ? {} : { skillId: intent.skillId }),
             ...(attached === undefined ? {} : { images: attached }),
             ...(documentBlocks === undefined ? {} : { documents: documentBlocks }),
+            ...(attachments === undefined ? {} : { attachments }),
           });
     activeRun = run;
     const result = await run;

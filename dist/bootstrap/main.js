@@ -421,7 +421,27 @@ async function startSession() {
         },
     }), {
         ...(chosen.kind === "real" ? { modelLabel: chosen.config.model } : {}),
-        readClipboardImage: () => clipboardReader.readImage(),
+        readClipboardImage: async () => {
+            const result = await clipboardReader.readImage();
+            if (result.kind !== "image")
+                return result;
+            try {
+                const store = createAttachmentStore({
+                    workspaceRoot: process.cwd(),
+                    ...attachmentLimits,
+                });
+                const extension = result.image.mediaType.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+                const attachment = await store.upload({
+                    name: `clipboard-${crypto.randomUUID()}.${extension}`,
+                    mediaType: result.image.mediaType,
+                    base64: result.image.base64,
+                }, sessionId);
+                return { ...result, attachment };
+            }
+            catch {
+                return result;
+            }
+        },
         onAttachPath: async (requested) => {
             try {
                 const store = createAttachmentStore({

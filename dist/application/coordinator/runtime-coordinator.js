@@ -486,7 +486,13 @@ export class RuntimeCoordinator {
         this.#activeContext = context;
         try {
             await this.#deps.refreshOwnedKeys?.();
-            await this.#record(context, "run_started", { kind: "run_started", input });
+            await this.#record(context, "run_started", {
+                kind: "run_started",
+                input,
+                ...(options.attachments === undefined || options.attachments.length === 0
+                    ? {}
+                    : { attachments: options.attachments }),
+            });
             const binding = this.#deps.runBinding;
             if (binding !== undefined) {
                 await this.#record(context, "run_model_binding", {

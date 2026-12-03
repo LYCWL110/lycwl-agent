@@ -94,6 +94,7 @@ export type AppProps = Readonly<{
     text: string,
     images?: readonly ProviderImage[],
     attachmentPaths?: readonly string[],
+    attachments?: readonly Attachment[],
   ) => void | boolean | Promise<undefined | boolean>;
   /** Validate and describe a path before it enters the composer. */
   onAttachPath?: (
@@ -108,7 +109,7 @@ export type AppProps = Readonly<{
    * clipboard reader gets.
    */
   onPasteImage?: () => Promise<
-    | Readonly<{ kind: "image"; image: ProviderImage }>
+    | Readonly<{ kind: "image"; image: ProviderImage; attachment?: Attachment }>
     | Readonly<{ kind: "empty" }>
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
@@ -280,9 +281,16 @@ export function App(props: AppProps): ReactElement {
       setScroll(null);
       return;
     }
-    if (trimmed.toLowerCase() === "/detach") {
-      setAttachedFiles([]);
-      setImageNotice("attachments cleared");
+    const detach = /^\/detach(?:\s+(\d+))?$/iu.exec(trimmed);
+    if (detach !== null) {
+      const index = detach[1] === undefined ? 0 : Number(detach[1]);
+      if (index === 0) {
+        setAttachedFiles([]);
+        setImageNotice("attachments cleared");
+      } else {
+        setAttachedFiles((current) => current.filter((_, position) => position !== index - 1));
+        setImageNotice(`removed attachment ${index}`);
+      }
       setEditor({ value: "", cursor: 0 });
       setScroll(null);
       return;
@@ -301,6 +309,7 @@ export function App(props: AppProps): ReactElement {
         submitted,
         images.length === 0 ? undefined : images,
         files.length === 0 ? undefined : files.map((attachment) => attachment.path),
+        files.length === 0 ? undefined : files,
       ),
     ).then((accepted) => {
       if (accepted === false)
@@ -354,6 +363,9 @@ export function App(props: AppProps): ReactElement {
       void read().then((result) => {
         if (result.kind === "image") {
           setPastedImages((current) => [...current, result.image]);
+          if (result.attachment !== undefined) {
+            setAttachedFiles((current) => [...current, result.attachment as Attachment]);
+          }
           setImageNotice(null);
           return;
         }

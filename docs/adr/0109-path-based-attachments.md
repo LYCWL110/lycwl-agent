@@ -19,8 +19,10 @@ still store the uploaded bytes and hand the model a real path to that copy.
   `bytes`, `kind`, `source`, `sessionId`, `createdAt`, `ownership`). The model
   receives an `[attached files]` block, not the bytes.
 - TUI `/attach` validates existence, file type, size and workspace access before
-  the path enters the draft. `/detach` clears the draft; the original file is
-  never copied or deleted.
+  the path enters the draft. `/detach` clears the draft and `/detach <n>` removes
+  one; the original file is never copied or deleted. Clipboard images are saved
+  as managed copies so they retain a path even when inline image input is not
+  available.
 - TUI uses `/attach <path>` and `/detach`; it references the original file.
 - Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
   that copy. The folder button accepts an existing workspace path. The `.lycwl`
@@ -55,8 +57,9 @@ managed copies are removed when their Session is deleted. Uploads are charged
 against a 512 MiB default quota and pruned after 30 days, both configurable with
 `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
-at the attach step. Session-event persistence of attachment metadata is not part
-of this decision yet.
+at the attach step. Attachment metadata is persisted on the `run_started` event;
+restoring attachment chips and revalidating missing files on resume is a later
+step.
 
 ## Reassessment Conditions
 
