@@ -50,7 +50,8 @@ Such models receive a `document` or `input_file` block when the PDF is at most
 8 MiB; every other model gets the path and `read_pdf`. The models.dev catalogue
 is cached under the state directory so offline launches keep their capability
 knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
-and PDF support is never inferred from image support.
+and PDF support is never inferred from image support. A user-owned
+`capabilities.jsonc` can override the modalities for an exact model id.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
 managed copies are removed when their Session is deleted. Uploads are charged

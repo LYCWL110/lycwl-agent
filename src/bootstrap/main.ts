@@ -22,6 +22,7 @@ import {
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
+import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.ts";
 import { hasProvider, startConfigFlow } from "./config-flow.ts";
 import { saveMcpChange } from "./mcp-save.ts";
 import { permissionModeFromArgs } from "./permission-mode.ts";
@@ -124,9 +125,12 @@ if (args.includes("--setup")) {
   process.exit(0);
 }
 
-const capabilityCatalog = await loadModelsDevCatalog({
-  cacheFile: path.join(dataDirectory, "models-dev.json"),
-});
+const capabilityCatalog = mergeCapabilityCatalogs(
+  await loadModelsDevCatalog({
+    cacheFile: path.join(dataDirectory, "models-dev.json"),
+  }),
+  await loadCapabilityOverrides(directories.config),
+);
 const attachmentLimits = attachmentLimitsFromEnvironment();
 
 function attachmentLimitsFromEnvironment(): Readonly<{

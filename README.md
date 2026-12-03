@@ -136,6 +136,13 @@ Linux keeps configuration under `$XDG_CONFIG_HOME/lycwl-agent` and session data
 under `$XDG_STATE_HOME/lycwl-agent`. Windows uses `%LOCALAPPDATA%`. Credentials
 are stored unencrypted (ADR-0038).
 
+`capabilities.jsonc` in the config directory overrides models.dev input
+modalities for one model:
+
+```jsonc
+{ "models": { "model-id": ["text", "image", "pdf"] } }
+```
+
 ## Platform behaviour
 
 | | Windows | Linux |

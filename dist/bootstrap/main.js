@@ -17,6 +17,7 @@ import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentA
 import { createTuiController } from "../tui/controller.js";
 import { startTui } from "../tui/main.js";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.js";
+import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.js";
 import { hasProvider, startConfigFlow } from "./config-flow.js";
 import { saveMcpChange } from "./mcp-save.js";
 import { permissionModeFromArgs } from "./permission-mode.js";
@@ -108,9 +109,9 @@ if (args.includes("--setup")) {
     process.stdout.write(`${(await describeConfiguration(await configStore.load())).join("\n")}\n`);
     process.exit(0);
 }
-const capabilityCatalog = await loadModelsDevCatalog({
+const capabilityCatalog = mergeCapabilityCatalogs(await loadModelsDevCatalog({
     cacheFile: path.join(dataDirectory, "models-dev.json"),
-});
+}), await loadCapabilityOverrides(directories.config));
 const attachmentLimits = attachmentLimitsFromEnvironment();
 function attachmentLimitsFromEnvironment() {
     const quota = Number(process.env["LYCWL_ATTACHMENT_QUOTA_BYTES"]);
