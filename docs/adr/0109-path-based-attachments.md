@@ -23,7 +23,8 @@ still store the uploaded bytes and hand the model a real path to that copy.
   one; `@path` mentions attach a path in the same send. The original file is
   never copied or deleted. Clipboard images are saved as managed copies so they
   retain a path; if the current model lacks image input, only that path is sent.
-- TUI uses `/attach <path>` and `/detach`; it references the original file.
+- A terminal drop arrives as a paste; a `file:` URI or a single quoted path is
+  attached automatically through the same validator.
 - Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
   that copy. The folder button accepts an existing workspace path. The `.lycwl`
   directory is gitignored.

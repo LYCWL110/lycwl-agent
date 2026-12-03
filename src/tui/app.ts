@@ -9,7 +9,7 @@ import {
 import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
-import { extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
+import { dragDropPath, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
 import {
   Brand,
   cellWidth,
@@ -525,6 +525,13 @@ export function App(props: AppProps): ReactElement {
 
   usePaste((text) => {
     if (view.localPanel != null || approvalKey !== null) return;
+    if (view.pendingQuestion === null) {
+      const dropped = dragDropPath(text);
+      if (dropped !== null) {
+        void attachPath(dropped);
+        return;
+      }
+    }
     setCommandIndex(0);
     setDismissedCommands(false);
     setEditor((current) => editText(current, text, {}));

@@ -2,7 +2,7 @@ import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, useMemo, useState } from "react";
 import { attachmentKindOf, mediaTypeOf, renderAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
-import { extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
+import { dragDropPath, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
 import { Brand, cellWidth, clipText, colorProps, useViewport, wrapText, } from "./chrome.js";
 import { CommandMenu } from "./command-menu.js";
 import { CredentialScreen } from "./credential-screen.js";
@@ -416,6 +416,13 @@ export function App(props) {
     usePaste((text) => {
         if (view.localPanel != null || approvalKey !== null)
             return;
+        if (view.pendingQuestion === null) {
+            const dropped = dragDropPath(text);
+            if (dropped !== null) {
+                void attachPath(dropped);
+                return;
+            }
+        }
         setCommandIndex(0);
         setDismissedCommands(false);
         setEditor((current) => editText(current, text, {}));

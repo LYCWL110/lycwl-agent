@@ -85,7 +85,9 @@ is never extracted from a conversation automatically.
 Both front ends accept local files as task attachments:
 
 - TUI: `/attach <path>` adds a path, and `@path` mentions attach a file in the
-  same send. `/detach` clears them and `/detach <index>` removes one. `Ctrl+V`
+  same send. A terminal drop arrives as a paste; a `file:` URI or a single quoted
+  path is attached automatically. `/detach` clears them and `/detach <index>`
+  removes one. `Ctrl+V`
   pastes clipboard images and stores the bytes as a managed copy so a path
   fallback exists. If the current model has no native image input, images are
   not sent inline and the path is used instead. Each attachment shows whether the
