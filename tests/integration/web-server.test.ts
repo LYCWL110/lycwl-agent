@@ -817,6 +817,43 @@ describe("web server: configuration and model discovery", () => {
     );
   });
 
+  it("streams a raw attachment when the service supports it", async () => {
+    let received = "";
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/attachments/raw", {
+          rawBody: "streamed bytes",
+          headers: {
+            "x-attachment-name": encodeURIComponent("stream.txt"),
+            "x-attachment-type": "text/plain",
+          },
+        });
+        const body = expectOk(result, "streamed attachment");
+        assert.equal(asRecord(body["attachment"], "attachment")["name"], "stream.txt");
+        assert.equal(received, "streamed bytes");
+      },
+      {
+        attachments: fakeAttachments({
+          upload: async () => {
+            throw new Error("buffered upload must not be used");
+          },
+          uploadStream: async (upload) => {
+            for await (const chunk of upload.stream)
+              received += Buffer.from(chunk).toString("utf8");
+            return {
+              id: "attachment-1",
+              name: upload.name,
+              path: `/workspace/${upload.name}`,
+              mediaType: upload.mediaType,
+              bytes: Buffer.byteLength(received),
+              kind: "text",
+            };
+          },
+        }),
+      },
+    );
+  });
+
   it("accepts a workspace path as an attachment", async () => {
     await withFixture(
       async ({ baseUrl }) => {

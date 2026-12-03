@@ -138,6 +138,13 @@ export type WebAttachmentUpload = Readonly<{
 
 export type WebAttachmentPathRequest = Readonly<{ path: string }>;
 
+/** Raw request-body upload: the bytes arrive as a stream, not base64. */
+export type WebAttachmentStreamUpload = Readonly<{
+  name: string;
+  mediaType: string;
+  stream: AsyncIterable<Uint8Array>;
+}>;
+
 export type WebAttachmentResponse =
   | Readonly<{ ok: true; attachment: WebAttachment }>
   | Readonly<{ ok: false; code: string; message: string }>;
@@ -145,6 +152,8 @@ export type WebAttachmentResponse =
 export type WebAttachmentService = Readonly<{
   upload: (request: WebAttachmentUpload, sessionId: string) => Promise<WebAttachment>;
   fromPath: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
+  /** Optional streaming path; falls back to `upload` with a buffered body. */
+  uploadStream?: (request: WebAttachmentStreamUpload, sessionId: string) => Promise<WebAttachment>;
 }>;
 
 export type WebMessageRequest = Readonly<{

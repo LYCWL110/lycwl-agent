@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
@@ -7,7 +7,11 @@ import {
   classifySensitiveRead,
   resolveWorkspacePath,
 } from "../services/permission/workspace-path.ts";
-import type { WebAttachmentService, WebAttachmentUpload } from "../web/protocol.ts";
+import type {
+  WebAttachmentService,
+  WebAttachmentStreamUpload,
+  WebAttachmentUpload,
+} from "../web/protocol.ts";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
@@ -45,6 +49,28 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
   const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const now = options.now ?? Date.now;
+
+  function managedAttachment(
+    name: string,
+    mediaType: string,
+    target: string,
+    bytes: number,
+    sessionId: string,
+  ): Attachment {
+    return {
+      id: randomUUID(),
+      name,
+      path: target,
+      mediaType,
+      bytes,
+      kind: attachmentKindOf(name, mediaType),
+      source: "upload",
+      sessionId,
+      createdAt: new Date().toISOString(),
+      ownership: "managed",
+    };
+  }
+
   return {
     async upload(request: WebAttachmentUpload, sessionId: string): Promise<Attachment> {
       const bytes = decodeBase64(request.base64);
@@ -62,18 +88,47 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
       const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
       const target = path.join(directory, `${randomUUID()}-${name}`);
       await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
-      return {
-        id: randomUUID(),
-        name,
-        path: target,
-        mediaType,
-        bytes: bytes.byteLength,
-        kind: attachmentKindOf(name, mediaType),
-        source: "upload",
-        sessionId,
-        createdAt: new Date().toISOString(),
-        ownership: "managed",
-      };
+      return managedAttachment(name, mediaType, target, bytes.byteLength, sessionId);
+    },
+
+    async uploadStream(request: WebAttachmentStreamUpload, sessionId: string): Promise<Attachment> {
+      const name = safeName(request.name);
+      const mediaType = mediaTypeOf(name, request.mediaType);
+      await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
+      const used = await managedBytes(options.workspaceRoot);
+      const remaining = quotaBytes - used;
+      if (remaining <= 0)
+        throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
+
+      const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
+      const target = path.join(directory, `${randomUUID()}-${name}`);
+      const temporary = `${target}.part`;
+      const handle = await open(temporary, "wx", 0o600);
+      let total = 0;
+      try {
+        for await (const chunk of request.stream) {
+          total += chunk.byteLength;
+          if (total > MAX_UPLOAD_BYTES)
+            throw new AttachmentError("attachment_too_large", "attachment exceeds 16 MiB");
+          if (total > remaining)
+            throw new AttachmentError(
+              "attachment_quota_exceeded",
+              "attachment storage quota exceeded",
+            );
+          await handle.write(chunk);
+        }
+      } catch (error) {
+        await handle.close().catch(() => undefined);
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      await handle.close();
+      if (total === 0) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw new AttachmentError("invalid_attachment", "attachment data is empty or invalid");
+      }
+      await rename(temporary, target);
+      return managedAttachment(name, mediaType, target, total, sessionId);
     },
 
     async fromPath(requestedPath: string, sessionId: string): Promise<Attachment> {

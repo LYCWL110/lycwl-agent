@@ -368,6 +368,23 @@ export async function startWebServer(options) {
             sendFailure(response, 400, "bad_request", "x-attachment-name is not valid");
             return;
         }
+        const mediaType = typeof typeHeader === "string" && typeHeader.length > 0
+            ? typeHeader
+            : "application/octet-stream";
+        const uploadStream = options.attachments.uploadStream;
+        if (uploadStream !== undefined) {
+            try {
+                const attachment = await uploadStream({ name, mediaType, stream: request }, options.host.current().sessionId);
+                sendJson(response, 200, { ok: true, attachment });
+            }
+            catch (error) {
+                // Stop reading once the writer refused the stream so the response can be
+                // written; the connection is not reused after an early rejection.
+                request.resume();
+                sendAttachmentFailure(response, error);
+            }
+            return;
+        }
         const read = await readBodyBytes(request);
         if (read.kind === "aborted") {
             sendFailure(response, 400, "bad_request", "request body could not be read");
@@ -384,7 +401,7 @@ export async function startWebServer(options) {
         try {
             const attachment = await options.attachments.upload({
                 name,
-                mediaType: typeof typeHeader === "string" ? typeHeader : "application/octet-stream",
+                mediaType,
                 base64: read.buffer.toString("base64"),
             }, options.host.current().sessionId);
             sendJson(response, 200, { ok: true, attachment });

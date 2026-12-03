@@ -151,7 +151,8 @@ default reasoning effort.
 The upload endpoint accepts `{ name, mediaType, base64 }`. The raw endpoint takes
 the bytes directly as the request body, with the name percent-encoded in
 `x-attachment-name` and the MIME type in `x-attachment-type`; the browser client
-uses this path to avoid base64 inflation. Both write under
+uses this path to avoid base64 inflation, and the server writes the body to the
+managed directory as it arrives instead of buffering it first. All write under
 `<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts `{ path }`
 for an existing workspace file. All return:
 

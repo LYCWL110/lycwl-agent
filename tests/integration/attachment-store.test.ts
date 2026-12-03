@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -22,6 +22,87 @@ describe("attachment store", () => {
       assert.equal(attachment.kind, "text");
       assert.equal(attachment.bytes, 5);
       assert.equal(await readFile(attachment.path, "utf8"), "hello");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stores a raw request body through the streaming path", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      assert.ok(store.uploadStream !== undefined);
+      const attachment = await store.uploadStream(
+        {
+          name: "../report.txt",
+          mediaType: "text/plain",
+          stream: (async function* () {
+            yield Buffer.from("hello ");
+            yield Buffer.from("world");
+          })(),
+        },
+        "session-1",
+      );
+      assert.equal(attachment.name, "report.txt");
+      assert.equal(attachment.bytes, 11);
+      assert.equal(attachment.ownership, "managed");
+      assert.equal(await readFile(attachment.path, "utf8"), "hello world");
+      const names = await readdir(path.dirname(attachment.path));
+      assert.equal(
+        names.some((name) => name.endsWith(".part")),
+        false,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts a stream that exceeds the quota and removes the partial file", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root, quotaBytes: 4 });
+      assert.ok(store.uploadStream !== undefined);
+      await assert.rejects(
+        store.uploadStream(
+          {
+            name: "notes.txt",
+            mediaType: "text/plain",
+            stream: (async function* () {
+              yield Buffer.from("abc");
+              yield Buffer.from("de");
+            })(),
+          },
+          "session-1",
+        ),
+        { code: "attachment_quota_exceeded" },
+      );
+      const directory = path.join(root, ".lycwl", "attachments", "session-1");
+      assert.deepEqual(await readdir(directory).catch(() => []), []);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an empty stream without leaving a file", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      assert.ok(store.uploadStream !== undefined);
+      await assert.rejects(
+        store.uploadStream(
+          {
+            name: "notes.txt",
+            mediaType: "text/plain",
+            stream: (async function* () {
+              // Empty body.
+            })(),
+          },
+          "session-1",
+        ),
+        { code: "invalid_attachment" },
+      );
+      const directory = path.join(root, ".lycwl", "attachments", "session-1");
+      assert.deepEqual(await readdir(directory).catch(() => []), []);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
