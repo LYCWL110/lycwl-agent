@@ -905,6 +905,47 @@ describe("web server: configuration and model discovery", () => {
     );
   });
 
+  it("copies an external path only when the request opts in", async () => {
+    let imported: string | undefined;
+    await withFixture(
+      async ({ baseUrl }) => {
+        const refused = await request(baseUrl, "POST", "/api/attachments/path", {
+          payload: { path: "/outside/report.txt" },
+        });
+        assert.equal(refused.status, 400);
+        assert.equal(imported, undefined);
+
+        const result = await request(baseUrl, "POST", "/api/attachments/path", {
+          payload: { path: "/outside/report.txt", copy: true },
+        });
+        const body = expectOk(result, "imported attachment");
+        assert.equal(asRecord(body["attachment"], "attachment")["name"], "report.txt");
+        assert.equal(imported, "/outside/report.txt");
+      },
+      {
+        attachments: fakeAttachments({
+          fromPath: async () => {
+            throw Object.assign(new Error("outside the workspace"), {
+              code: "outside_workspace",
+            });
+          },
+          importCopy: async (requested) => {
+            imported = requested;
+            return {
+              id: "attachment-imported",
+              name: "report.txt",
+              path: "/workspace/.lycwl/attachments/session-1/report.txt",
+              mediaType: "text/plain",
+              bytes: 5,
+              kind: "text",
+              ownership: "managed",
+            };
+          },
+        }),
+      },
+    );
+  });
+
   it("serves a validated attachment preview", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-preview-"));
     const file = path.join(root, "preview.txt");

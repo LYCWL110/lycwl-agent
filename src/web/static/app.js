@@ -1833,12 +1833,16 @@ function openPathAttachmentModal() {
       el(
         "p",
         "modal-note",
-        "输入 Agent 工作区内文件的绝对路径或相对路径。路径必须通过服务工作区校验，符号链接和敏感文件会被拒绝。",
+        "输入绝对路径或相对当前工作区的路径。工作区内文件直接引用；工作区外文件可勾选复制到托管目录后使用。符号链接和敏感文件会被拒绝。",
       ),
     );
     const input = el("input", "config-input");
     input.type = "text";
     input.placeholder = "/path/to/file 或 src/file.ts";
+    const copyRow = el("label", "config-check");
+    const copy = el("input");
+    copy.type = "checkbox";
+    copyRow.append(copy, el("span", "", "工作区外路径：复制到工作区（不修改原文件）"));
     const status = el("p", "config-status", "");
     const button = el("button", "btn btn-primary", "添加附件");
     button.type = "button";
@@ -1852,7 +1856,10 @@ function openPathAttachmentModal() {
       button.disabled = true;
       status.textContent = "正在校验路径…";
       status.dataset.error = "false";
-      const payload = await postJson(API.attachmentPath, { path: requested });
+      const payload = await postJson(API.attachmentPath, {
+        path: requested,
+        copy: copy.checked,
+      });
       if (payload === null) {
         status.textContent = "路径校验失败，请查看提示。";
         status.dataset.error = "true";
@@ -1874,7 +1881,7 @@ function openPathAttachmentModal() {
     button.addEventListener("click", () => {
       void submit();
     });
-    body.append(input, status, button);
+    body.append(input, copyRow, status, button);
   });
 }
 

@@ -153,8 +153,10 @@ the bytes directly as the request body, with the name percent-encoded in
 `x-attachment-name` and the MIME type in `x-attachment-type`; the browser client
 uses this path to avoid base64 inflation, and the server writes the body to the
 managed directory as it arrives instead of buffering it first. All write under
-`<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts `{ path }`
-for an existing workspace file. All return:
+`<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts
+`{ path }` for an existing workspace file; `{ path, copy: true }` is the explicit
+approval to copy a path outside the workspace into managed storage (the source is
+read only). All return:
 
 ```jsonc
 {

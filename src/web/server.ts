@@ -560,11 +560,32 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       sendFailure(response, 400, "bad_request", "path is required");
       return;
     }
+    const copy = record?.["copy"] === true;
+    const importCopy = options.attachments.importCopy;
+    if (copy && importCopy === undefined) {
+      sendFailure(response, 501, "unsupported", "external path import is unavailable");
+      return;
+    }
     try {
-      const attachment = await options.attachments.fromPath(
-        requested,
-        options.host.current().sessionId,
-      );
+      let attachment: WebAttachment;
+      if (copy && importCopy !== undefined) {
+        try {
+          attachment = await options.attachments.fromPath(
+            requested,
+            options.host.current().sessionId,
+          );
+        } catch (error) {
+          // `copy` only widens the policy for outside paths; a symlink or a
+          // directory inside the workspace must keep the stricter rejection.
+          if ((error as { code?: unknown }).code !== "outside_workspace") throw error;
+          attachment = await importCopy(requested, options.host.current().sessionId);
+        }
+      } else {
+        attachment = await options.attachments.fromPath(
+          requested,
+          options.host.current().sessionId,
+        );
+      }
       const delivery = await describeAttachmentDelivery(attachment);
       sendJson(response, 200, {
         ok: true,

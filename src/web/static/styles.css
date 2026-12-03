@@ -2027,6 +2027,20 @@ body.sidebar-collapsed .sidebar-toggle {
   outline: none;
 }
 
+.config-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.config-check input {
+  accent-color: var(--accent);
+}
+
 .config-row {
   display: flex;
   align-items: stretch;

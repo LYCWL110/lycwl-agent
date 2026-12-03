@@ -108,6 +108,48 @@ describe("attachment store", () => {
     }
   });
 
+  it("copies an external path into managed storage without touching the source", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    const outside = await mkdtemp(path.join(tmpdir(), "lycwl-outside-"));
+    try {
+      const source = path.join(outside, "外部 报告.txt");
+      await writeFile(source, "external contents", "utf8");
+      const store = createAttachmentStore({ workspaceRoot: root });
+      assert.ok(store.importCopy !== undefined);
+      const attachment = await store.importCopy(source, "session-1");
+      assert.equal(attachment.name, "外部 报告.txt");
+      assert.equal(attachment.ownership, "managed");
+      assert.equal(attachment.sessionId, "session-1");
+      assert.match(attachment.path, /\.lycwl[\\/]attachments[\\/]session-1[\\/]/u);
+      assert.equal(await readFile(attachment.path, "utf8"), "external contents");
+      assert.equal(await readFile(source, "utf8"), "external contents");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    "refuses to copy a symlinked external path",
+    { skip: process.platform === "win32" },
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+      const outside = await mkdtemp(path.join(tmpdir(), "lycwl-outside-"));
+      try {
+        const target = path.join(outside, "target.txt");
+        const link = path.join(outside, "link.txt");
+        await writeFile(target, "target", "utf8");
+        await symlink(target, link);
+        const store = createAttachmentStore({ workspaceRoot: root });
+        assert.ok(store.importCopy !== undefined);
+        await assert.rejects(store.importCopy(link, "session-1"), { code: "symbolic_link" });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("stores an upload under the workspace attachment directory", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
     try {

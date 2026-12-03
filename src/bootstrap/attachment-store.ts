@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
@@ -56,6 +58,7 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
     target: string,
     bytes: number,
     sessionId: string,
+    source: "user" | "upload",
   ): Attachment {
     return {
       id: randomUUID(),
@@ -64,11 +67,63 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
       mediaType,
       bytes,
       kind: attachmentKindOf(name, mediaType),
-      source: "upload",
+      source,
       sessionId,
       createdAt: new Date().toISOString(),
       ownership: "managed",
     };
+  }
+
+  async function writeManagedStream(
+    request: Readonly<{
+      name: string;
+      mediaType: string;
+      stream: AsyncIterable<Uint8Array>;
+    }>,
+    sessionId: string,
+    maxBytes: number,
+    source: "user" | "upload",
+  ): Promise<Attachment> {
+    const name = safeName(request.name);
+    const mediaType = mediaTypeOf(name, request.mediaType);
+    await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
+    const used = await managedBytes(options.workspaceRoot);
+    const remaining = quotaBytes - used;
+    if (remaining <= 0)
+      throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
+
+    const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
+    const target = path.join(directory, `${randomUUID()}-${name}`);
+    const temporary = `${target}.part`;
+    const handle = await open(temporary, "wx", 0o600);
+    let total = 0;
+    try {
+      for await (const chunk of request.stream) {
+        total += chunk.byteLength;
+        if (total > maxBytes)
+          throw new AttachmentError(
+            "attachment_too_large",
+            `attachment exceeds ${Math.floor(maxBytes / (1024 * 1024))} MiB`,
+          );
+        if (total > remaining)
+          throw new AttachmentError(
+            "attachment_quota_exceeded",
+            "attachment storage quota exceeded",
+          );
+        await handle.write(chunk);
+      }
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    await handle.close();
+    if (total === 0) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw new AttachmentError("invalid_attachment", "attachment data is empty or invalid");
+    }
+    await rename(temporary, target);
+    return managedAttachment(name, mediaType, target, total, sessionId, source);
   }
 
   return {
@@ -88,47 +143,45 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
       const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
       const target = path.join(directory, `${randomUUID()}-${name}`);
       await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
-      return managedAttachment(name, mediaType, target, bytes.byteLength, sessionId);
+      return managedAttachment(name, mediaType, target, bytes.byteLength, sessionId, "upload");
     },
 
     async uploadStream(request: WebAttachmentStreamUpload, sessionId: string): Promise<Attachment> {
-      const name = safeName(request.name);
-      const mediaType = mediaTypeOf(name, request.mediaType);
-      await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
-      const used = await managedBytes(options.workspaceRoot);
-      const remaining = quotaBytes - used;
-      if (remaining <= 0)
-        throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
+      return writeManagedStream(request, sessionId, MAX_UPLOAD_BYTES, "upload");
+    },
 
-      const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
-      const target = path.join(directory, `${randomUUID()}-${name}`);
-      const temporary = `${target}.part`;
-      const handle = await open(temporary, "wx", 0o600);
-      let total = 0;
+    async importCopy(requestedPath: string, sessionId: string): Promise<Attachment> {
+      const absolute = path.resolve(expandHome(requestedPath));
+      if (classifySensitiveRead({ absolutePath: absolute, isDirectory: false }) !== null)
+        throw new AttachmentError("invalid_path", "sensitive paths cannot be attachments");
+      let info: Awaited<ReturnType<typeof lstat>>;
       try {
-        for await (const chunk of request.stream) {
-          total += chunk.byteLength;
-          if (total > MAX_UPLOAD_BYTES)
-            throw new AttachmentError("attachment_too_large", "attachment exceeds 16 MiB");
-          if (total > remaining)
-            throw new AttachmentError(
-              "attachment_quota_exceeded",
-              "attachment storage quota exceeded",
-            );
-          await handle.write(chunk);
-        }
+        info = await lstat(absolute);
       } catch (error) {
-        await handle.close().catch(() => undefined);
-        await rm(temporary, { force: true }).catch(() => undefined);
+        const code =
+          typeof error === "object" && error !== null && "code" in error ? error.code : null;
+        if (code === "ENOENT")
+          throw new AttachmentError("not_found", "attachment path does not exist");
+        throw new AttachmentError("invalid_path", "attachment path could not be inspected");
+      }
+      if (info.isSymbolicLink())
+        throw new AttachmentError("symbolic_link", "symbolic links cannot be attachments");
+      if (!info.isFile()) throw new AttachmentError("not_a_file", "attachment path is not a file");
+      if (info.size > MAX_PATH_ATTACHMENT_BYTES)
+        throw new AttachmentError("attachment_too_large", "attachment exceeds 256 MiB");
+      const name = path.basename(absolute);
+      const stream = createReadStream(absolute);
+      try {
+        return await writeManagedStream(
+          { name, mediaType: mediaTypeOf(name), stream },
+          sessionId,
+          MAX_PATH_ATTACHMENT_BYTES,
+          "user",
+        );
+      } catch (error) {
+        stream.destroy();
         throw error;
       }
-      await handle.close();
-      if (total === 0) {
-        await rm(temporary, { force: true }).catch(() => undefined);
-        throw new AttachmentError("invalid_attachment", "attachment data is empty or invalid");
-      }
-      await rename(temporary, target);
-      return managedAttachment(name, mediaType, target, total, sessionId);
     },
 
     async fromPath(requestedPath: string, sessionId: string): Promise<Attachment> {
@@ -329,6 +382,13 @@ function decodeBase64(value: string): Buffer | null {
 
 function safeSession(value: string): string {
   return /^[A-Za-z0-9-]+$/.test(value) ? value : "session";
+}
+
+function expandHome(value: string): string {
+  if (value === "~") return homedir();
+  if (value.startsWith("~/") || value.startsWith("~\\"))
+    return path.join(homedir(), value.slice(2));
+  return value;
 }
 
 function safeName(value: string): string {

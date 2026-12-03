@@ -67,7 +67,10 @@ copies are removed when their Session is deleted. Uploads are charged
 against a 512 MiB default quota and pruned after 30 days, both configurable with
 `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
-at the attach step. Attachment metadata is persisted on the `run_started` event;
+at the attach step. The Web path form can instead copy an external file into
+managed storage when the user ticks the explicit copy option; the original is
+never modified or deleted. Attachment metadata is persisted on the
+`run_started` event;
 resuming re-checks each path and reports missing, changed, or unsafe files, then
 renders the metadata as attachment chips in both transcripts.
 

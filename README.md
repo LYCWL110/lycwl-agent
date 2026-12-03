@@ -94,7 +94,9 @@ Both front ends accept local files as task attachments:
 - Web: the paperclip uploads a file, and the folder button opens a path form
   instead of a browser prompt. File bytes use a raw request body rather than
   client-side base64. Uploaded files are stored under `.lycwl/attachments` in
-  the workspace; that directory is gitignored. File chips show the same
+  the workspace; that directory is gitignored. A path outside the workspace is
+  refused unless the form's copy option is ticked, which copies it into managed
+  storage and leaves the original alone. File chips show the same
   native/path delivery hint. Managed copies are removed when their Session is
   deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
   override the default 512 MiB quota and 30-day expiry.

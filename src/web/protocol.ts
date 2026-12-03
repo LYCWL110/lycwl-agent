@@ -137,7 +137,11 @@ export type WebAttachmentUpload = Readonly<{
   base64: string;
 }>;
 
-export type WebAttachmentPathRequest = Readonly<{ path: string }>;
+export type WebAttachmentPathRequest = Readonly<{
+  path: string;
+  /** Explicit approval to copy a path outside the workspace into managed storage. */
+  copy?: boolean;
+}>;
 
 /** Raw request-body upload: the bytes arrive as a stream, not base64. */
 export type WebAttachmentStreamUpload = Readonly<{
@@ -153,6 +157,8 @@ export type WebAttachmentResponse =
 export type WebAttachmentService = Readonly<{
   upload: (request: WebAttachmentUpload, sessionId: string) => Promise<WebAttachment>;
   fromPath: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
+  /** Copy an explicitly approved external path into managed storage. */
+  importCopy?: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
   /** Optional streaming path; falls back to `upload` with a buffered body. */
   uploadStream?: (request: WebAttachmentStreamUpload, sessionId: string) => Promise<WebAttachment>;
 }>;
