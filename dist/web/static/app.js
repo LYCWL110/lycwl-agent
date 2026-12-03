@@ -1393,6 +1393,30 @@ function updateTranscriptNode(node, entry, streaming) {
       node.append(bubble);
     }
     bubble.textContent = String(entry.text ?? "");
+    let attachments = node.querySelector(".msg-attachments");
+    const files = Array.isArray(entry.attachments) ? entry.attachments : [];
+    if (files.length > 0) {
+      if (!attachments) {
+        attachments = el("div", "msg-attachments");
+        node.append(attachments);
+      }
+      attachments.replaceChildren();
+      for (const attachment of files) {
+        const chip = el(
+          "button",
+          "msg-attachment",
+          `${attachment.name} · ${formatBytes(attachment.bytes)}`,
+        );
+        chip.type = "button";
+        chip.title = attachment.path;
+        chip.addEventListener("click", () => {
+          openAttachmentPreview(attachment);
+        });
+        attachments.append(chip);
+      }
+    } else if (attachments) {
+      attachments.remove();
+    }
     const statusLabel =
       typeof entry.status === "string" && entry.status.length > 0 && entry.status !== "sent"
         ? (USER_STATUS_LABELS[entry.status] ?? entry.status)

@@ -3,6 +3,7 @@ import type {
   PendingDisclosureView,
   PendingQuestionView,
 } from "../application/coordinator/runtime-coordinator.ts";
+import type { Attachment } from "../domain/attachment/attachment.ts";
 import { isSessionId } from "../domain/identity/session-id.ts";
 import type { MemoryEntry, MemoryType } from "../domain/memory/memory.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
@@ -21,6 +22,8 @@ export type TranscriptEntry = Readonly<{
   /** Tool entries keep their terminal status so failures stay visible. */
   status: string | null;
   tool?: Readonly<{ name: string; summary: string; details: string }>;
+  /** Files attached to this user turn, restored from the Run event. */
+  attachments?: readonly Attachment[];
 }>;
 
 export type RunStatus = "idle" | "active" | "waiting" | "completed" | "failed" | "cancelled";
@@ -395,6 +398,9 @@ function buildTranscript(events: readonly InternalEvent[]): readonly TranscriptE
           kind: "user",
           text: payload.input,
           status: null,
+          ...(payload.attachments === undefined || payload.attachments.length === 0
+            ? {}
+            : { attachments: payload.attachments }),
         });
         break;
       case "model_response_validated":

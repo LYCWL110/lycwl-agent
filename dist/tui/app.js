@@ -649,6 +649,9 @@ function documentLines(view, width, expanded) {
             for (const text of wrapText(displayText(entry.text), width - 2)) {
                 lines.push({ text: `  ${text}`, role: "primary" });
             }
+            for (const attachment of entry.attachments ?? []) {
+                append(`  · ${attachment.name} (${attachment.mediaType}, ${attachment.bytes} B)`, "dim");
+            }
         }
         else {
             append(`▌ Agent${entry.status === "streaming" ? " · 回复中" : ""}`, "body", true);

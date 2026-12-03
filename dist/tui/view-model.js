@@ -231,6 +231,9 @@ function buildTranscript(events) {
                     kind: "user",
                     text: payload.input,
                     status: null,
+                    ...(payload.attachments === undefined || payload.attachments.length === 0
+                        ? {}
+                        : { attachments: payload.attachments }),
                 });
                 break;
             case "model_response_validated":

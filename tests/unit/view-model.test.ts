@@ -104,6 +104,29 @@ describe("transcript derivation", () => {
         assert.match(entries[0]?.tool?.details ?? "", /all checks passed/);
     }
   });
+  it("restores attachment metadata on the user entry", async () => {
+    const events = await build([
+      record("run_started", {
+        kind: "run_started",
+        input: "read the report",
+        attachments: [
+          {
+            id: "attachment-1",
+            name: "report.pdf",
+            path: "/workspace/report.pdf",
+            mediaType: "application/pdf",
+            bytes: 42,
+            kind: "pdf",
+            ownership: "original",
+          },
+        ],
+      }),
+    ]);
+    const state = view({ events });
+    assert.equal(state.transcript[0]?.kind, "user");
+    assert.equal(state.transcript[0]?.attachments?.[0]?.name, "report.pdf");
+  });
+
   it("starts empty and idle", () => {
     assert.deepEqual(view(), EMPTY_VIEW);
   });

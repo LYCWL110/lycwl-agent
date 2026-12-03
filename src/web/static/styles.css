@@ -872,6 +872,29 @@ body.sidebar-collapsed .sidebar-toggle {
   color: var(--muted-2);
 }
 
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.msg-attachment {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--overlay);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.msg-attachment:hover {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
 .msg-assistant {
   align-self: flex-start;
   max-width: 88%;
