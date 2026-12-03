@@ -11,7 +11,7 @@ import { createTuiController } from "../tui/controller.js";
 import { bundledAssetSource } from "../web/assets.js";
 import { startWebServer } from "../web/server.js";
 import { createWebSessionHost } from "../web/session-host.js";
-import { createAttachmentStore } from "./attachment-store.js";
+import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.js";
 import { describeSelection, selectRuntime } from "./runtime-selection.js";
 import { canResumeSession } from "./session-launch.js";
 import { saveSetup } from "./setup-save.js";
@@ -19,8 +19,23 @@ import { undoSessionChanges } from "./undo.js";
 export async function launchWeb(options) {
     const configStore = createConfigStore({ directory: options.configDirectory });
     const vault = createFileVault({ directory: options.configDirectory });
-    const sessionCatalog = createWebSessionCatalog(options.dataDirectory);
-    const attachmentStore = createAttachmentStore({ workspaceRoot: options.workspaceRoot });
+    const baseSessionCatalog = createWebSessionCatalog(options.dataDirectory);
+    const attachmentStore = createAttachmentStore({
+        workspaceRoot: options.workspaceRoot,
+        ...(options.attachmentQuotaBytes === undefined
+            ? {}
+            : { quotaBytes: options.attachmentQuotaBytes }),
+        ...(options.attachmentTtlMs === undefined ? {} : { ttlMs: options.attachmentTtlMs }),
+    });
+    const sessionCatalog = {
+        ...baseSessionCatalog,
+        remove: async (sessionId) => {
+            const result = await baseSessionCatalog.remove(sessionId);
+            if (result.ok)
+                await deleteSessionAttachments(options.workspaceRoot, sessionId).catch(() => undefined);
+            return result;
+        },
+    };
     const assembleSession = async (sessionId) => {
         const loaded = await configStore.load();
         const current = loaded.ok ? parseSettings(loaded.value.text) : null;

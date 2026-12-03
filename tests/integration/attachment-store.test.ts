@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { createAttachmentStore } from "../../src/bootstrap/attachment-store.ts";
+import {
+  createAttachmentStore,
+  deleteSessionAttachments,
+} from "../../src/bootstrap/attachment-store.ts";
 
 describe("attachment store", () => {
   it("references an existing workspace file without copying it", async () => {
@@ -69,6 +73,48 @@ describe("attachment store", () => {
       }
     },
   );
+
+  it("enforces the managed storage quota", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root, quotaBytes: 4 });
+      await assert.rejects(
+        store.upload(
+          {
+            name: "notes.txt",
+            mediaType: "text/plain",
+            base64: Buffer.from("hello", "utf8").toString("base64"),
+          },
+          "session-1",
+        ),
+        { code: "attachment_quota_exceeded" },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans managed copies on session delete but keeps the original", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const source = path.join(root, "original.txt");
+      await writeFile(source, "original", "utf8");
+      const store = createAttachmentStore({ workspaceRoot: root });
+      const uploaded = await store.upload(
+        {
+          name: "copy.txt",
+          mediaType: "text/plain",
+          base64: Buffer.from("copy", "utf8").toString("base64"),
+        },
+        "session-1",
+      );
+      await deleteSessionAttachments(root, "session-1");
+      assert.equal(existsSync(uploaded.path), false);
+      assert.equal(await readFile(source, "utf8"), "original");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("refuses a path outside the workspace", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));

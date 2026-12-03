@@ -88,7 +88,9 @@ Both front ends accept local files as task attachments:
   pastes clipboard images.
 - Web: the paperclip uploads a file, and the folder button accepts a workspace
   path. Uploaded files are stored under `.lycwl/attachments` in the workspace;
-  that directory is gitignored.
+  that directory is gitignored. Managed copies are removed when their Session is
+  deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
+  override the default 512 MiB quota and 30-day expiry.
 
 Attachments are sent as local paths, not as file contents. The model reads them
 on demand with `read_file`, `read_pdf`, or `shell`. Images use the existing

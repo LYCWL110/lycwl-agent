@@ -51,10 +51,12 @@ knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
-they must be cleaned up separately when a session is deleted. The TUI validates
+managed copies are removed when their Session is deleted. Uploads are charged
+against a 512 MiB default quota and pruned after 30 days, both configurable with
+`LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
-at the attach step. Session-event persistence of attachment metadata and
-automatic cleanup/quota enforcement are not part of this decision yet.
+at the attach step. Session-event persistence of attachment metadata is not part
+of this decision yet.
 
 ## Reassessment Conditions
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
@@ -11,7 +11,16 @@ import type { WebAttachmentService, WebAttachmentUpload } from "../web/protocol.
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
+const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
+const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"] as const;
+
+export type AttachmentStoreOptions = Readonly<{
+  workspaceRoot: string;
+  quotaBytes?: number;
+  ttlMs?: number;
+  now?: () => number;
+}>;
 
 export class AttachmentError extends Error {
   readonly code:
@@ -23,7 +32,8 @@ export class AttachmentError extends Error {
     | "not_a_file"
     | "symbolic_link"
     | "unsafe_storage"
-    | "not_managed";
+    | "not_managed"
+    | "attachment_quota_exceeded";
 
   constructor(code: AttachmentError["code"], message: string) {
     super(message);
@@ -31,7 +41,10 @@ export class AttachmentError extends Error {
   }
 }
 
-export function createAttachmentStore(options: { workspaceRoot: string }): WebAttachmentService {
+export function createAttachmentStore(options: AttachmentStoreOptions): WebAttachmentService {
+  const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
+  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const now = options.now ?? Date.now;
   return {
     async upload(request: WebAttachmentUpload, sessionId: string): Promise<Attachment> {
       const bytes = decodeBase64(request.base64);
@@ -39,6 +52,10 @@ export function createAttachmentStore(options: { workspaceRoot: string }): WebAt
         throw new AttachmentError("invalid_attachment", "attachment data is empty or invalid");
       if (bytes.byteLength > MAX_UPLOAD_BYTES)
         throw new AttachmentError("attachment_too_large", "attachment exceeds 16 MiB");
+      await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
+      const used = await managedBytes(options.workspaceRoot);
+      if (used + bytes.byteLength > quotaBytes)
+        throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
 
       const name = safeName(request.name);
       const mediaType = mediaTypeOf(name, request.mediaType);
@@ -122,6 +139,97 @@ export async function removeManagedAttachment(
   if (info.isSymbolicLink() || !info.isFile())
     throw new AttachmentError("not_managed", "attachment is not a managed file");
   await rm(targetReal);
+}
+
+export async function deleteSessionAttachments(
+  workspaceRoot: string,
+  sessionId: string,
+): Promise<void> {
+  const managedRoot = await resolveManagedRoot(workspaceRoot);
+  if (managedRoot === null) return;
+  const target = path.join(managedRoot, safeSession(sessionId));
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(target);
+  } catch {
+    return;
+  }
+  if (info.isSymbolicLink() || !info.isDirectory())
+    throw new AttachmentError("unsafe_storage", "attachment session directory is not safe");
+  const resolved = await realpath(target);
+  if (!isWithin(managedRoot, resolved))
+    throw new AttachmentError("unsafe_storage", "attachment session directory escapes storage");
+  await rm(resolved, { recursive: true, force: true });
+}
+
+export async function pruneManagedAttachments(
+  workspaceRoot: string,
+  ttlMs: number,
+  nowMs: number,
+): Promise<void> {
+  const managedRoot = await resolveManagedRoot(workspaceRoot);
+  if (managedRoot === null) return;
+  for (const file of await listManagedFiles(managedRoot)) {
+    try {
+      const info = await lstat(file);
+      if (info.isFile() && nowMs - info.mtimeMs > ttlMs) await rm(file, { force: true });
+    } catch {
+      // A concurrent cleanup may already have removed it.
+    }
+  }
+}
+
+export async function managedBytes(workspaceRoot: string): Promise<number> {
+  const managedRoot = await resolveManagedRoot(workspaceRoot);
+  if (managedRoot === null) return 0;
+  let total = 0;
+  for (const file of await listManagedFiles(managedRoot)) {
+    try {
+      const info = await lstat(file);
+      if (info.isFile()) total += info.size;
+    } catch {
+      // Ignore files removed during the scan.
+    }
+  }
+  return total;
+}
+
+async function resolveManagedRoot(workspaceRoot: string): Promise<string | null> {
+  const workspaceReal = await realpath(workspaceRoot);
+  let current = workspaceReal;
+  for (const segment of ATTACHMENT_STORAGE_DIRECTORY) {
+    current = path.join(current, segment);
+    let info: Awaited<ReturnType<typeof lstat>>;
+    try {
+      info = await lstat(current);
+    } catch {
+      return null;
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) return null;
+    const resolved = await realpath(current);
+    if (!isWithin(workspaceReal, resolved)) return null;
+    current = resolved;
+  }
+  return current;
+}
+
+async function listManagedFiles(root: string): Promise<readonly string[]> {
+  const files: string[] = [];
+  async function visit(directory: string): Promise<void> {
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(directory, entry.name);
+        if (entry.isDirectory()) await visit(full);
+        else if (entry.isFile()) files.push(full);
+      }
+    } catch {
+      // A missing or unreadable directory contributes no managed files.
+    }
+  }
+  await visit(root);
+  return files;
 }
 
 async function ensureSessionDirectory(workspaceRoot: string, sessionId: string): Promise<string> {

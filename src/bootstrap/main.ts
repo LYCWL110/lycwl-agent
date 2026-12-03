@@ -16,7 +16,7 @@ import { filterChildEnvironment } from "../domain/process/shell.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
-import { createAttachmentStore } from "./attachment-store.ts";
+import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
 import { hasProvider, startConfigFlow } from "./config-flow.ts";
 import { saveMcpChange } from "./mcp-save.ts";
 import { permissionModeFromArgs } from "./permission-mode.ts";
@@ -122,6 +122,21 @@ if (args.includes("--setup")) {
 const capabilityCatalog = await loadModelsDevCatalog({
   cacheFile: path.join(dataDirectory, "models-dev.json"),
 });
+const attachmentLimits = attachmentLimitsFromEnvironment();
+
+function attachmentLimitsFromEnvironment(): Readonly<{
+  quotaBytes?: number;
+  ttlMs?: number;
+}> {
+  const quota = Number(process.env["LYCWL_ATTACHMENT_QUOTA_BYTES"]);
+  const ttlDays = Number(process.env["LYCWL_ATTACHMENT_TTL_DAYS"]);
+  return {
+    ...(Number.isSafeInteger(quota) && quota > 0 ? { quotaBytes: quota } : {}),
+    ...(Number.isSafeInteger(ttlDays) && ttlDays > 0
+      ? { ttlMs: ttlDays * 24 * 60 * 60 * 1000 }
+      : {}),
+  };
+}
 
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
   process.stderr.write(
@@ -400,7 +415,12 @@ async function startSession(): Promise<void> {
         },
         rename: (sessionId, title) =>
           createSessionCatalog({ dataDirectory }).rename(sessionId, title),
-        remove: (sessionId) => createSessionCatalog({ dataDirectory }).remove(sessionId),
+        remove: async (sessionId) => {
+          const result = await createSessionCatalog({ dataDirectory }).remove(sessionId);
+          if (result.ok)
+            await deleteSessionAttachments(process.cwd(), sessionId).catch(() => undefined);
+          return result;
+        },
       },
       mcpServers: async () => {
         const loaded = await configStore.load();
@@ -438,7 +458,10 @@ async function startSession(): Promise<void> {
       readClipboardImage: () => clipboardReader.readImage(),
       onAttachPath: async (requested) => {
         try {
-          const store = createAttachmentStore({ workspaceRoot: process.cwd() });
+          const store = createAttachmentStore({
+            workspaceRoot: process.cwd(),
+            ...attachmentLimits,
+          });
           return { ok: true, attachment: await store.fromPath(requested, sessionId) };
         } catch (error) {
           return {
@@ -449,7 +472,10 @@ async function startSession(): Promise<void> {
       },
       prepareDocuments: async (paths) => {
         if (chosen.kind !== "real") return [];
-        const store = createAttachmentStore({ workspaceRoot: process.cwd() });
+        const store = createAttachmentStore({
+          workspaceRoot: process.cwd(),
+          ...attachmentLimits,
+        });
         const documents: import("../ports/model-provider.ts").ProviderDocument[] = [];
         for (const requested of paths) {
           try {
@@ -511,6 +537,10 @@ async function startWebSession(): Promise<void> {
     enableSkills: args.includes("--skills"),
     sessionId,
     port: webPort ?? null,
+    ...(attachmentLimits.quotaBytes === undefined
+      ? {}
+      : { attachmentQuotaBytes: attachmentLimits.quotaBytes }),
+    ...(attachmentLimits.ttlMs === undefined ? {} : { attachmentTtlMs: attachmentLimits.ttlMs }),
     write: (text) => process.stderr.write(`${text}\n`),
     onQuit: () => process.exit(0),
   });

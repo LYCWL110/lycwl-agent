@@ -22,7 +22,7 @@ import type {
 } from "../web/protocol.ts";
 import { startWebServer } from "../web/server.ts";
 import { createWebSessionHost } from "../web/session-host.ts";
-import { createAttachmentStore } from "./attachment-store.ts";
+import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
 import type { PermissionMode } from "./permission-mode.ts";
 import { describeSelection, selectRuntime } from "./runtime-selection.ts";
 import { canResumeSession } from "./session-launch.ts";
@@ -42,6 +42,8 @@ export type WebLaunchOptions = Readonly<{
   configDirectory: string;
   dataDirectory: string;
   capabilityCatalog: CapabilityCatalog;
+  attachmentQuotaBytes?: number;
+  attachmentTtlMs?: number;
   permissionMode: PermissionMode;
   enableSkills: boolean;
   /** Initial Session; the browser can open others through the sidebar. */
@@ -63,8 +65,23 @@ export type WebLaunch = Readonly<{
 export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
   const configStore = createConfigStore({ directory: options.configDirectory });
   const vault = createFileVault({ directory: options.configDirectory });
-  const sessionCatalog = createWebSessionCatalog(options.dataDirectory);
-  const attachmentStore = createAttachmentStore({ workspaceRoot: options.workspaceRoot });
+  const baseSessionCatalog = createWebSessionCatalog(options.dataDirectory);
+  const attachmentStore = createAttachmentStore({
+    workspaceRoot: options.workspaceRoot,
+    ...(options.attachmentQuotaBytes === undefined
+      ? {}
+      : { quotaBytes: options.attachmentQuotaBytes }),
+    ...(options.attachmentTtlMs === undefined ? {} : { ttlMs: options.attachmentTtlMs }),
+  });
+  const sessionCatalog: WebSessionCatalog = {
+    ...baseSessionCatalog,
+    remove: async (sessionId) => {
+      const result = await baseSessionCatalog.remove(sessionId);
+      if (result.ok)
+        await deleteSessionAttachments(options.workspaceRoot, sessionId).catch(() => undefined);
+      return result;
+    },
+  };
 
   const assembleSession = async (sessionId: string): Promise<WebSessionRuntime> => {
     const loaded = await configStore.load();
