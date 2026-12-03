@@ -83,7 +83,7 @@ export function renderAttachmentPaths(paths) {
         return null;
     return [
         "[attached files]",
-        "These are local paths, not file contents. Use read_file for text, read_pdf for PDFs, or shell for other formats when the task needs them.",
+        "These are local paths, not file contents. Use read_file for text, read_pdf for PDFs, read_document for Office or ZIP files, or shell for other formats when the task needs them.",
         ...paths.map((file) => `- ${JSON.stringify(file)}`),
     ].join("\n");
 }

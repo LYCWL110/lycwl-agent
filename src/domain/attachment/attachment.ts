@@ -2,9 +2,9 @@
  * A local file the user attached to a task.
  *
  * The model receives the path, not the bytes. It can inspect the file with the
- * ordinary read tools (read_file for text, read_pdf for PDFs, shell for anything
- * else), which keeps large binaries out of the prompt and lets the same file be
- * read only when it is actually needed.
+ * ordinary read tools (read_file for text, read_pdf for PDFs, read_document for
+ * Office archives, shell for anything else), which keeps large binaries out of
+ * the prompt and lets the same file be read only when it is actually needed.
  */
 export type AttachmentKind = "image" | "pdf" | "text" | "binary";
 
@@ -100,7 +100,7 @@ export function renderAttachmentPaths(paths: readonly string[]): string | null {
   if (paths.length === 0) return null;
   return [
     "[attached files]",
-    "These are local paths, not file contents. Use read_file for text, read_pdf for PDFs, or shell for other formats when the task needs them.",
+    "These are local paths, not file contents. Use read_file for text, read_pdf for PDFs, read_document for Office or ZIP files, or shell for other formats when the task needs them.",
     ...paths.map((file) => `- ${JSON.stringify(file)}`),
   ].join("\n");
 }

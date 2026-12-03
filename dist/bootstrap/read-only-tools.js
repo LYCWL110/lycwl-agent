@@ -3,6 +3,7 @@ import { tavilySearch, toWebSearchRun } from "../adapters/network/tavily-adapter
 import { createBackgroundRegistry } from "../adapters/platform-background.js";
 import { createProcessSupervisor } from "../adapters/platform-process.js";
 import { createBackgroundTools } from "../adapters/tools/background-tools.js";
+import { createReadDocumentTool } from "../adapters/tools/document-tool.js";
 import { createLspTools } from "../adapters/tools/lsp-tools.js";
 import { createMemorySearchTool } from "../adapters/tools/memory-tool.js";
 import { createMutationTools } from "../adapters/tools/mutation-tools.js";
@@ -78,6 +79,7 @@ export function createWorkspaceTools(options) {
         },
     });
     const readPdf = createReadPdfTool({ workspaceRoot });
+    const readDocument = createReadDocumentTool({ workspaceRoot });
     const scope = createSearchScope(workspaceRoot, reader, fsAdapter);
     const search = createSearchTools({
         begin: scope.begin,
@@ -228,7 +230,7 @@ export function createWorkspaceTools(options) {
         })
         : null;
     const background = backgroundRegistry === null ? null : createBackgroundTools(backgroundRegistry.dependencies);
-    const delegates = [readFile, readPdf, search];
+    const delegates = [readFile, readPdf, readDocument, search];
     // Todo is a planning tool with no side effects. Its list is held by the caller so
     // a restart restores it from events rather than trusting the model.
     const todoTool = createTodoTool({

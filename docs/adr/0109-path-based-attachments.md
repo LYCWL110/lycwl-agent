@@ -32,6 +32,10 @@ still store the uploaded bytes and hand the model a real path to that copy.
   `attachments` directories are checked with `lstat`/`realpath` and must remain
   real directories inside the workspace. Removing an attachment never deletes the
   source file; managed copies can be removed separately by path.
+- `read_document` reads DOCX, XLSX/XLSM, PPTX and OpenDocument archives in
+  process, and lists generic `.zip` entries or reads one named entry. It is
+  workspace-scoped, caps both the archive and each inflated entry, and never
+  extracts to disk.
 - `read_pdf` extracts text with `pdftotext` and page count with `pdfinfo`, page
   ranges included. When those binaries are absent it falls back to a built-in
   parser that inflates FlateDecode streams and honours ToUnicode CMaps; it does

@@ -119,6 +119,28 @@ export const TOOL_CATALOG: readonly CatalogEntry[] = Object.freeze([
     },
   },
   {
+    name: "read_document",
+    description:
+      "Extract text from a DOCX, XLSX/XLSM, PPTX or OpenDocument file inside the workspace. " +
+      "Generic .zip archives list their entries; pass entry to read one text entry. Text is bounded; " +
+      "scanned or image-only documents return document_no_text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Workspace-relative or absolute path of the document or archive.",
+        },
+        entry: {
+          type: "string",
+          description: "Exact ZIP entry name to read. Only valid for .zip archives.",
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_dir",
     description:
       "List entries in a workspace directory. Reparse points are listed but never traversed.",
