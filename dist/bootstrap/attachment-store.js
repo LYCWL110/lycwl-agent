@@ -8,7 +8,7 @@ import { classifySensitiveRead, resolveWorkspacePath, } from "../services/permis
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
-const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"];
 export class AttachmentError extends Error {
     code;
@@ -19,7 +19,7 @@ export class AttachmentError extends Error {
 }
 export function createAttachmentStore(options) {
     const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
-    const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+    const ttlMs = options.ttlMs ?? DEFAULT_ATTACHMENT_TTL_MS;
     const now = options.now ?? Date.now;
     function managedAttachment(name, mediaType, target, bytes, sessionId, source) {
         return {

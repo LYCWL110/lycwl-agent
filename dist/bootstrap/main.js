@@ -18,7 +18,7 @@ import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentA
 import { createTuiController } from "../tui/controller.js";
 import { startTui } from "../tui/main.js";
 import { attachmentLimitsFromEnvironment } from "./attachment-limits.js";
-import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.js";
+import { createAttachmentStore, deleteSessionAttachments, pruneManagedAttachments, } from "./attachment-store.js";
 import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.js";
 import { hasProvider, startConfigFlow } from "./config-flow.js";
 import { saveMcpChange } from "./mcp-save.js";
@@ -115,6 +115,9 @@ const capabilityCatalog = mergeCapabilityCatalogs(await loadModelsDevCatalog({
     cacheFile: path.join(dataDirectory, "models-dev.json"),
 }), await loadCapabilityOverrides(directories.config));
 const attachmentLimits = attachmentLimitsFromEnvironment(process.env);
+// Expired managed copies are removed at launch even if this Session never uploads
+// another file; deletion errors must not prevent the UI from starting.
+await pruneManagedAttachments(process.cwd(), attachmentLimits.ttlMs, Date.now()).catch(() => undefined);
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
     process.stderr.write("note: --write and --shell are ignored; writes and shell are enabled by default. Use --read-only to opt out.\n");
 }

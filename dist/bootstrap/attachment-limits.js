@@ -1,4 +1,5 @@
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
+import { DEFAULT_ATTACHMENT_TTL_MS } from "./attachment-store.js";
 /**
  * Managed-copy quota, retention and native PDF limit.
  *
@@ -11,9 +12,9 @@ export function attachmentLimitsFromEnvironment(env) {
     const nativePdf = Number(env["LYCWL_NATIVE_PDF_MAX_BYTES"]);
     return {
         ...(Number.isSafeInteger(quota) && quota > 0 ? { quotaBytes: quota } : {}),
-        ...(Number.isSafeInteger(ttlDays) && ttlDays > 0
-            ? { ttlMs: ttlDays * 24 * 60 * 60 * 1000 }
-            : {}),
+        ttlMs: Number.isSafeInteger(ttlDays) && ttlDays > 0
+            ? ttlDays * 24 * 60 * 60 * 1000
+            : DEFAULT_ATTACHMENT_TTL_MS,
         nativePdfMaxBytes: Number.isSafeInteger(nativePdf) && nativePdf > 0 ? nativePdf : DEFAULT_NATIVE_PDF_MAX_BYTES,
     };
 }

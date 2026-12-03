@@ -68,7 +68,8 @@ Web uploads live inside the workspace so the ordinary read tools can access them
 the raw request body is streamed to a temporary managed file, checked against the
 quota while it arrives, and renamed into place only after it is complete. Managed
 copies are removed when their Session is deleted. Uploads are charged
-against a 512 MiB default quota and pruned after 30 days, both configurable with
+against a 512 MiB default quota and pruned after 30 days at launch or on the next
+upload, both configurable with
 `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
 at the attach step. The Web path form can instead copy an external file into

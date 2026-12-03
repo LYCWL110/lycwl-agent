@@ -1,8 +1,9 @@
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.ts";
+import { DEFAULT_ATTACHMENT_TTL_MS } from "./attachment-store.ts";
 
 export type AttachmentLimits = Readonly<{
   quotaBytes?: number;
-  ttlMs?: number;
+  ttlMs: number;
   /** Largest PDF sent inline as a native document block. */
   nativePdfMaxBytes: number;
 }>;
@@ -21,9 +22,10 @@ export function attachmentLimitsFromEnvironment(
   const nativePdf = Number(env["LYCWL_NATIVE_PDF_MAX_BYTES"]);
   return {
     ...(Number.isSafeInteger(quota) && quota > 0 ? { quotaBytes: quota } : {}),
-    ...(Number.isSafeInteger(ttlDays) && ttlDays > 0
-      ? { ttlMs: ttlDays * 24 * 60 * 60 * 1000 }
-      : {}),
+    ttlMs:
+      Number.isSafeInteger(ttlDays) && ttlDays > 0
+        ? ttlDays * 24 * 60 * 60 * 1000
+        : DEFAULT_ATTACHMENT_TTL_MS,
     nativePdfMaxBytes:
       Number.isSafeInteger(nativePdf) && nativePdf > 0 ? nativePdf : DEFAULT_NATIVE_PDF_MAX_BYTES,
   };

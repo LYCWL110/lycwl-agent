@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { attachmentLimitsFromEnvironment } from "../../src/bootstrap/attachment-limits.ts";
+import { DEFAULT_ATTACHMENT_TTL_MS } from "../../src/bootstrap/attachment-store.ts";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../../src/domain/attachment/limits.ts";
 
 describe("attachment limits", () => {
@@ -12,7 +13,7 @@ describe("attachment limits", () => {
       LYCWL_NATIVE_PDF_MAX_BYTES: "0",
     });
     assert.equal(limits.quotaBytes, undefined);
-    assert.equal(limits.ttlMs, undefined);
+    assert.equal(limits.ttlMs, DEFAULT_ATTACHMENT_TTL_MS);
     assert.equal(limits.nativePdfMaxBytes, DEFAULT_NATIVE_PDF_MAX_BYTES);
   });
 

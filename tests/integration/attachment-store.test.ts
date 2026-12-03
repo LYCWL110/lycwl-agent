@@ -217,6 +217,42 @@ describe("attachment store", () => {
     }
   });
 
+  it("prunes managed copies older than the TTL on the next upload", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const uploadedAt = Date.now();
+      const firstStore = createAttachmentStore({
+        workspaceRoot: root,
+        ttlMs: 1_000,
+        now: () => uploadedAt,
+      });
+      const first = await firstStore.upload(
+        {
+          name: "old.txt",
+          mediaType: "text/plain",
+          base64: Buffer.from("old", "utf8").toString("base64"),
+        },
+        "session-1",
+      );
+      const laterStore = createAttachmentStore({
+        workspaceRoot: root,
+        ttlMs: 1_000,
+        now: () => uploadedAt + 2_000,
+      });
+      await laterStore.upload(
+        {
+          name: "new.txt",
+          mediaType: "text/plain",
+          base64: Buffer.from("new", "utf8").toString("base64"),
+        },
+        "session-1",
+      );
+      assert.equal(existsSync(first.path), false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("cleans managed copies on session delete but keeps the original", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
     try {

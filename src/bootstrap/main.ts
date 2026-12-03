@@ -23,7 +23,11 @@ import {
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
 import { attachmentLimitsFromEnvironment } from "./attachment-limits.ts";
-import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
+import {
+  createAttachmentStore,
+  deleteSessionAttachments,
+  pruneManagedAttachments,
+} from "./attachment-store.ts";
 import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.ts";
 import { hasProvider, startConfigFlow } from "./config-flow.ts";
 import { saveMcpChange } from "./mcp-save.ts";
@@ -134,6 +138,11 @@ const capabilityCatalog = mergeCapabilityCatalogs(
   await loadCapabilityOverrides(directories.config),
 );
 const attachmentLimits = attachmentLimitsFromEnvironment(process.env);
+// Expired managed copies are removed at launch even if this Session never uploads
+// another file; deletion errors must not prevent the UI from starting.
+await pruneManagedAttachments(process.cwd(), attachmentLimits.ttlMs, Date.now()).catch(
+  () => undefined,
+);
 
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
   process.stderr.write(
