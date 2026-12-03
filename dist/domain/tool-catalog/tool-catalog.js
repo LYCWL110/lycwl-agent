@@ -67,6 +67,31 @@ export const TOOL_CATALOG = Object.freeze([
         },
     },
     {
+        name: "read_pdf",
+        description: "Extract text from a PDF inside the workspace. Returns page count, the selected page range, " +
+            "and bounded text; set info=true to inspect only metadata. Scanned PDFs without a text layer " +
+            "return pdf_no_text; OCR and page rendering are not performed automatically.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                path: {
+                    type: "string",
+                    description: "Workspace-relative or absolute path of the PDF.",
+                },
+                pages: {
+                    type: "string",
+                    description: 'Page or range to read, for example "3" or "2-5". Omit for all pages.',
+                },
+                info: {
+                    type: "boolean",
+                    description: "Return page count and byte size without extracting text.",
+                },
+            },
+            required: ["path"],
+            additionalProperties: false,
+        },
+    },
+    {
         name: "list_dir",
         description: "List entries in a workspace directory. Reparse points are listed but never traversed.",
         inputSchema: {

@@ -91,6 +91,7 @@ describe("tool catalog", () => {
       "lsp_references",
       "memory_search",
       "read_file",
+      "read_pdf",
       "rename_path",
       "shell",
       "skill",
@@ -187,6 +188,7 @@ describe("tool catalog", () => {
       TOOL_CATALOG.map((entry) => entry.name),
       [
         "read_file",
+        "read_pdf",
         "list_dir",
         "glob",
         "grep",
@@ -288,6 +290,7 @@ describe("tool schemas reach the wire", () => {
         "lsp_references",
         "memory_search",
         "read_file",
+        "read_pdf",
         "todo",
         "web_fetch",
       ]);
@@ -432,6 +435,7 @@ describe("tool schemas reach the wire", () => {
         "list_dir",
         "memory_search",
         "read_file",
+        "read_pdf",
         "rename_path",
         "todo",
         "web_fetch",

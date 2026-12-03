@@ -7,6 +7,7 @@ import { createLspTools } from "../adapters/tools/lsp-tools.js";
 import { createMemorySearchTool } from "../adapters/tools/memory-tool.js";
 import { createMutationTools } from "../adapters/tools/mutation-tools.js";
 import { createApplyPatchTool } from "../adapters/tools/patch-tool.js";
+import { createReadPdfTool } from "../adapters/tools/pdf-tool.js";
 import { createReadFileTool } from "../adapters/tools/read-file-tool.js";
 import { createSearchTools } from "../adapters/tools/search-tools.js";
 import { createShellTool } from "../adapters/tools/shell-tool.js";
@@ -76,6 +77,7 @@ export function createWorkspaceTools(options) {
             return read.bytes;
         },
     });
+    const readPdf = createReadPdfTool({ workspaceRoot });
     const scope = createSearchScope(workspaceRoot, reader, fsAdapter);
     const search = createSearchTools({
         begin: scope.begin,
@@ -226,7 +228,7 @@ export function createWorkspaceTools(options) {
         })
         : null;
     const background = backgroundRegistry === null ? null : createBackgroundTools(backgroundRegistry.dependencies);
-    const delegates = [readFile, search];
+    const delegates = [readFile, readPdf, search];
     // Todo is a planning tool with no side effects. Its list is held by the caller so
     // a restart restores it from events rather than trusting the model.
     const todoTool = createTodoTool({
