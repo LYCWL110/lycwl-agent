@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { TuiViewState } from "../../src/tui/view-model.ts";
@@ -791,6 +794,37 @@ describe("web server: configuration and model discovery", () => {
       },
       { attachments: fakeAttachments() },
     );
+  });
+
+  it("serves a validated attachment preview", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-preview-"));
+    const file = path.join(root, "preview.txt");
+    await writeFile(file, "preview", "utf8");
+    try {
+      const attachment: WebAttachment = {
+        id: "attachment-1",
+        name: "preview.txt",
+        path: file,
+        mediaType: "text/plain",
+        bytes: 7,
+        kind: "text",
+      };
+      await withFixture(
+        async ({ baseUrl }) => {
+          const result = await request(
+            baseUrl,
+            "GET",
+            `/api/attachments/content?path=${encodeURIComponent(file)}`,
+          );
+          assert.equal(result.status, 200);
+          assert.equal(result.text, "preview");
+          assert.match(result.headers.get("content-type") ?? "", /^text\/plain/u);
+        },
+        { attachments: fakeAttachments({ fromPath: async () => attachment }) },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("adds attachment paths to the submitted task", async () => {

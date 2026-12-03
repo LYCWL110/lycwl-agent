@@ -1,15 +1,17 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 const MODELS_DEV_URL = "https://models.dev/api.json";
+const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /**
- * Load models.dev capabilities from cache, fetching only when the cache is
- * missing. A stale cache is still usable offline; the next successful startup
- * refreshes it.
+ * Load models.dev capabilities from cache. A fresh cache is used as-is; a stale
+ * cache is refreshed when possible and remains the offline fallback.
  */
 export async function loadModelsDevCatalog(options) {
-    const cached = await readCache(options.cacheFile);
-    if (cached !== null)
-        return cached;
+    const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
+    const now = options.now ?? Date.now;
+    const cached = await readCache(options.cacheFile, maxAgeMs, now());
+    if (cached !== null && !cached.stale)
+        return cached.catalog;
     const fetchImpl = options.fetch ?? fetch;
     try {
         const response = await fetchImpl(MODELS_DEV_URL, {
@@ -17,24 +19,26 @@ export async function loadModelsDevCatalog(options) {
             signal: AbortSignal.timeout(10_000),
         });
         if (!response.ok)
-            return new Map();
+            return cached?.catalog ?? new Map();
         const body = await response.text();
         const parsed = parseModelsDevCatalog(body);
         if (parsed.size === 0)
-            return parsed;
+            return cached?.catalog ?? new Map();
         await mkdir(path.dirname(options.cacheFile), { recursive: true, mode: 0o700 });
         await writeFile(options.cacheFile, body, { mode: 0o600 });
         return parsed;
     }
     catch {
-        return new Map();
+        return cached?.catalog ?? new Map();
     }
 }
-async function readCache(file) {
+async function readCache(file, maxAgeMs, nowMs) {
     try {
-        const body = await readFile(file, "utf8");
+        const [body, info] = await Promise.all([readFile(file, "utf8"), stat(file)]);
         const parsed = parseModelsDevCatalog(body);
-        return parsed.size === 0 ? null : parsed;
+        if (parsed.size === 0)
+            return null;
+        return { catalog: parsed, stale: nowMs - info.mtimeMs > maxAgeMs };
     }
     catch {
         return null;

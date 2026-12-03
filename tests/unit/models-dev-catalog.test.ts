@@ -49,6 +49,27 @@ describe("models.dev catalog", () => {
     }
   });
 
+  it("keeps a stale cache when refresh fails", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-models-"));
+    const cacheFile = path.join(root, "models.json");
+    try {
+      await writeFile(cacheFile, BODY, "utf8");
+      let fetched = 0;
+      const catalog = await loadModelsDevCatalog({
+        cacheFile,
+        maxAgeMs: -1,
+        fetch: async () => {
+          fetched += 1;
+          throw new Error("offline");
+        },
+      });
+      assert.equal(fetched, 1);
+      assert.equal(catalog.has("claude-sonnet-5"), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("writes the fetched catalog to cache", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-models-"));
     const cacheFile = path.join(root, "models.json");

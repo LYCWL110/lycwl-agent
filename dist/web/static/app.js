@@ -1576,12 +1576,16 @@ function renderAttachChips() {
     if (hasThumbnail) continue;
     const chip = el("div", "attach-file");
     chip.title = attachment.path;
+    chip.addEventListener("click", () => {
+      openAttachmentPreview(attachment);
+    });
     chip.append(el("span", "attach-file-name", attachment.name));
     chip.append(el("span", "attach-file-meta", formatBytes(attachment.bytes)));
     const remove = el("button", "attach-remove", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `移除文件：${attachment.name}`);
-    remove.addEventListener("click", () => {
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
       state.attachments.splice(index, 1);
       attachKey = "";
       renderAttachChips();
@@ -1596,6 +1600,40 @@ function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function openAttachmentPreview(attachment) {
+  const url = `${API.attachments}/content?path=${encodeURIComponent(attachment.path)}`;
+  openModal(`附件：${attachment.name}`, (body) => {
+    if (attachment.mediaType.startsWith("image/")) {
+      const image = el("img", "attachment-preview-image");
+      image.src = url;
+      image.alt = attachment.name;
+      body.append(image);
+      return;
+    }
+    if (attachment.mediaType === "application/pdf") {
+      const frame = el("iframe", "attachment-preview-pdf");
+      frame.src = url;
+      frame.title = attachment.name;
+      body.append(frame);
+      return;
+    }
+    if (attachment.kind === "text") {
+      const pre = el("pre", "attachment-preview-text", "加载中…");
+      body.append(pre);
+      void fetch(url)
+        .then((response) => (response.ok ? response.text() : "无法加载附件内容。"))
+        .then((text) => {
+          pre.textContent = text.length > 80_000 ? `${text.slice(0, 80_000)}\n[已截断]` : text;
+        })
+        .catch(() => {
+          pre.textContent = "无法加载附件内容。";
+        });
+      return;
+    }
+    body.append(el("p", "modal-note", "该类型不支持网页预览；附件路径已交给 Agent。"));
+  });
 }
 
 // --------------------------- composer actions ------------------------------

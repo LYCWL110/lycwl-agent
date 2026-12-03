@@ -83,6 +83,7 @@ export async function startWebServer(options) {
         ["/api/state", handleState],
         ["/api/events", handleEvents],
         ["/api/config", handleReadConfig],
+        ["/api/attachments/content", handleAttachmentContent],
     ]);
     const postRoutes = new Map([
         ["/api/message", handleMessage],
@@ -293,6 +294,36 @@ export async function startWebServer(options) {
             code: result.code,
             message: modelFailureMessage(result.code),
         });
+    }
+    async function handleAttachmentContent(request, response) {
+        if (options.attachments === undefined) {
+            sendFailure(response, 501, "unsupported", "attachments are unavailable");
+            return;
+        }
+        const url = new URL(request.url ?? "/", "http://localhost");
+        const requested = url.searchParams.get("path");
+        if (requested === null || requested.length === 0) {
+            sendFailure(response, 400, "bad_request", "path is required");
+            return;
+        }
+        try {
+            const attachment = await options.attachments.fromPath(requested, options.host.current().sessionId);
+            if (attachment.bytes > 16 * 1024 * 1024) {
+                sendFailure(response, 413, "bad_request", "attachment is too large to preview");
+                return;
+            }
+            const bytes = await readFile(attachment.path);
+            response.writeHead(200, {
+                "Content-Type": attachment.mediaType,
+                "Content-Length": String(bytes.byteLength),
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            });
+            response.end(bytes);
+        }
+        catch (error) {
+            sendAttachmentFailure(response, error);
+        }
     }
     async function handleAttachmentUpload(request, response) {
         if (options.attachments === undefined) {
