@@ -99,6 +99,7 @@ export async function startWebServer(options) {
         ["/api/models", handleModels],
         ["/api/model", handleModelDetails],
         ["/api/attachments", handleAttachmentUpload],
+        ["/api/attachments/raw", handleAttachmentRawUpload],
         ["/api/attachments/path", handleAttachmentPath],
     ]);
     /** While a switch runs, the live controller is being replaced: no commands. */
@@ -341,6 +342,50 @@ export async function startWebServer(options) {
         }
         try {
             const attachment = await options.attachments.upload(body.value, options.host.current().sessionId);
+            sendJson(response, 200, { ok: true, attachment });
+        }
+        catch (error) {
+            sendAttachmentFailure(response, error);
+        }
+    }
+    async function handleAttachmentRawUpload(request, response) {
+        if (options.attachments === undefined) {
+            sendFailure(response, 501, "unsupported", "attachments are unavailable");
+            return;
+        }
+        const nameHeader = request.headers["x-attachment-name"];
+        const typeHeader = request.headers["x-attachment-type"];
+        if (typeof nameHeader !== "string" || nameHeader.length === 0) {
+            sendFailure(response, 400, "bad_request", "x-attachment-name is required");
+            return;
+        }
+        let name;
+        try {
+            name = decodeURIComponent(nameHeader);
+        }
+        catch {
+            sendFailure(response, 400, "bad_request", "x-attachment-name is not valid");
+            return;
+        }
+        const read = await readBodyBytes(request);
+        if (read.kind === "aborted") {
+            sendFailure(response, 400, "bad_request", "request body could not be read");
+            return;
+        }
+        if (read.kind === "too_large") {
+            sendFailure(response, 413, "bad_request", "attachment is too large");
+            return;
+        }
+        if (read.buffer.length === 0) {
+            sendFailure(response, 400, "bad_request", "attachment data is empty");
+            return;
+        }
+        try {
+            const attachment = await options.attachments.upload({
+                name,
+                mediaType: typeof typeHeader === "string" ? typeHeader : "application/octet-stream",
+                base64: read.buffer.toString("base64"),
+            }, options.host.current().sessionId);
             sendJson(response, 200, { ok: true, attachment });
         }
         catch (error) {

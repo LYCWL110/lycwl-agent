@@ -43,6 +43,7 @@ const API = {
   models: "/api/models",
   model: "/api/model",
   attachments: "/api/attachments",
+  attachmentsRaw: "/api/attachments/raw",
   attachmentPath: "/api/attachments/path",
 };
 
@@ -1722,16 +1723,7 @@ async function addFiles(fileList) {
       showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
       continue;
     }
-    const data = await readImageFile(file);
-    if (data === null) {
-      showToast(`读取文件失败：${file.name}`, "error");
-      continue;
-    }
-    const payload = await postJson(API.attachments, {
-      name: file.name,
-      mediaType: file.type || "application/octet-stream",
-      base64: data.base64,
-    });
+    const payload = await uploadRawAttachment(file);
     if (payload === null) continue;
     state.attachments.push(payload.attachment);
     if (
@@ -1739,12 +1731,15 @@ async function addFiles(fileList) {
       state.images.length < MAX_IMAGES &&
       file.size <= MAX_IMAGE_BYTES
     ) {
-      state.images.push({
-        name: file.name,
-        mediaType: file.type,
-        base64: data.base64,
-        dataUrl: data.dataUrl,
-      });
+      const data = await readImageFile(file);
+      if (data !== null) {
+        state.images.push({
+          name: file.name,
+          mediaType: file.type,
+          base64: data.base64,
+          dataUrl: data.dataUrl,
+        });
+      }
     }
   }
   attachKey = "";
@@ -1752,17 +1747,85 @@ async function addFiles(fileList) {
   if (state.snapshot !== null) renderComposer(state.snapshot);
 }
 
-async function addPathAttachment() {
-  const requested = window.prompt("输入工作区内文件的本地路径（绝对或相对当前工作区）");
-  if (requested === null) return;
-  const trimmed = requested.trim();
-  if (trimmed.length === 0) return;
-  const payload = await postJson(API.attachmentPath, { path: trimmed });
-  if (payload === null) return;
-  state.attachments.push(payload.attachment);
-  attachKey = "";
-  renderAttachChips();
-  if (state.snapshot !== null) renderComposer(state.snapshot);
+async function uploadRawAttachment(file) {
+  try {
+    const response = await fetch(API.attachmentsRaw, {
+      method: "POST",
+      headers: {
+        "x-attachment-name": encodeURIComponent(file.name),
+        "x-attachment-type": file.type || "application/octet-stream",
+      },
+      body: file,
+    });
+    const payload = await response.json();
+    if (!response.ok || payload === null || payload.ok !== true) {
+      const message =
+        payload !== null && typeof payload.message === "string"
+          ? payload.message
+          : `上传失败（HTTP ${response.status}）`;
+      showToast(message, "error");
+      return null;
+    }
+    return payload;
+  } catch {
+    showToast(`上传失败：${file.name}`, "error");
+    return null;
+  }
+}
+
+function addPathAttachment() {
+  openPathAttachmentModal();
+}
+
+function openPathAttachmentModal() {
+  openModal("添加本地路径", (body) => {
+    body.append(
+      el(
+        "p",
+        "modal-note",
+        "输入 Agent 工作区内文件的绝对路径或相对路径。路径必须通过服务工作区校验，符号链接和敏感文件会被拒绝。",
+      ),
+    );
+    const input = el("input", "config-input");
+    input.type = "text";
+    input.placeholder = "/path/to/file 或 src/file.ts";
+    const status = el("p", "config-status", "");
+    const button = el("button", "btn btn-primary", "添加附件");
+    button.type = "button";
+    const submit = async () => {
+      const requested = input.value.trim();
+      if (requested.length === 0) {
+        status.textContent = "请输入路径。";
+        status.dataset.error = "true";
+        return;
+      }
+      button.disabled = true;
+      status.textContent = "正在校验路径…";
+      status.dataset.error = "false";
+      const payload = await postJson(API.attachmentPath, { path: requested });
+      if (payload === null) {
+        status.textContent = "路径校验失败，请查看提示。";
+        status.dataset.error = "true";
+        button.disabled = false;
+        return;
+      }
+      state.attachments.push(payload.attachment);
+      attachKey = "";
+      closeModal();
+      renderAttachChips();
+      if (state.snapshot !== null) renderComposer(state.snapshot);
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void submit();
+      }
+    });
+    button.addEventListener("click", () => {
+      void submit();
+    });
+    body.append(input, status, button);
+  });
 }
 
 function readImageFile(file) {

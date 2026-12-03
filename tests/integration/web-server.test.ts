@@ -782,6 +782,41 @@ describe("web server: configuration and model discovery", () => {
     );
   });
 
+  it("accepts a raw attachment body without client base64", async () => {
+    let received: { name: string; mediaType: string; base64: string } | undefined;
+    await withFixture(
+      async ({ baseUrl }) => {
+        const result = await request(baseUrl, "POST", "/api/attachments/raw", {
+          rawBody: "raw bytes",
+          headers: {
+            "x-attachment-name": encodeURIComponent("../notes.txt"),
+            "x-attachment-type": "text/plain",
+          },
+        });
+        const body = expectOk(result, "raw attachment");
+        assert.equal(asRecord(body["attachment"], "attachment")["name"], "../notes.txt");
+        assert.equal(received?.name, "../notes.txt");
+        assert.equal(received?.mediaType, "text/plain");
+        assert.equal(Buffer.from(received?.base64 ?? "", "base64").toString("utf8"), "raw bytes");
+      },
+      {
+        attachments: fakeAttachments({
+          upload: async (request) => {
+            received = request;
+            return {
+              id: "attachment-1",
+              name: request.name,
+              path: `/workspace/${request.name}`,
+              mediaType: request.mediaType,
+              bytes: 9,
+              kind: "text",
+            };
+          },
+        }),
+      },
+    );
+  });
+
   it("accepts a workspace path as an attachment", async () => {
     await withFixture(
       async ({ baseUrl }) => {

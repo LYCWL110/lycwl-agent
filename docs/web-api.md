@@ -42,6 +42,7 @@ it for the client author; if they disagree, the TypeScript types win.
 | `POST` | `/api/models`        | `WebModelsRequest`            | `WebModelsResponse`         |
 | `POST` | `/api/model`         | `WebModelRequest`             | `WebModelResponse`          |
 | `POST` | `/api/attachments`   | `WebAttachmentUpload`         | `WebAttachmentResponse`     |
+| `POST` | `/api/attachments/raw` | raw body + `x-attachment-name`/`x-attachment-type` | `WebAttachmentResponse` |
 | `POST` | `/api/attachments/path` | `WebAttachmentPathRequest` | `WebAttachmentResponse`     |
 
 `GET /` and `GET /assets/*` serve the static client. Unknown extension-less `GET`
@@ -147,9 +148,12 @@ default reasoning effort.
 
 ### `POST /api/attachments` and `/api/attachments/path`
 
-The upload endpoint accepts `{ name, mediaType, base64 }` and writes the bytes
-under `<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts
-`{ path }` for an existing workspace file. Both return:
+The upload endpoint accepts `{ name, mediaType, base64 }`. The raw endpoint takes
+the bytes directly as the request body, with the name percent-encoded in
+`x-attachment-name` and the MIME type in `x-attachment-type`; the browser client
+uses this path to avoid base64 inflation. Both write under
+`<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts `{ path }`
+for an existing workspace file. All return:
 
 ```jsonc
 {
