@@ -2,6 +2,7 @@ import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, useMemo, useState } from "react";
 import { attachmentKindOf, mediaTypeOf, renderAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
+import { extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
 import { Brand, cellWidth, clipText, colorProps, useViewport, wrapText, } from "./chrome.js";
 import { CommandMenu } from "./command-menu.js";
 import { CredentialScreen } from "./credential-screen.js";
@@ -167,18 +168,22 @@ export function App(props) {
             return next;
         });
     }
+    async function resolveAttachment(requested) {
+        if (props.onAttachPath === undefined)
+            return { attachment: fallbackAttachment(requested) };
+        const result = await props.onAttachPath(requested);
+        return result.ok ? { attachment: result.attachment } : { message: result.message };
+    }
     async function attachPath(requested) {
-        const result = props.onAttachPath === undefined
-            ? { ok: true, attachment: fallbackAttachment(requested) }
-            : await props.onAttachPath(requested);
-        if (!result.ok) {
+        const result = await resolveAttachment(requested);
+        if ("message" in result) {
             setImageNotice(result.message);
             return;
         }
         setAttachedFiles((current) => [...current, result.attachment]);
         setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`);
     }
-    function submit(text) {
+    async function submit(text) {
         const trimmed = text.trim();
         const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
         if (attach !== null) {
@@ -204,10 +209,26 @@ export function App(props) {
             setScroll(null);
             return;
         }
+        const mentions = extractMentionPaths(trimmed);
+        const mentioned = [];
+        let sendText = trimmed;
+        if (mentions.length > 0) {
+            for (const requested of mentions) {
+                const result = await resolveAttachment(requested);
+                if ("message" in result) {
+                    setImageNotice(`${requested}: ${result.message}`);
+                    setEditor({ value: text, cursor: characters(text).length });
+                    return;
+                }
+                if (!attachedFiles.some((attachment) => attachment.path === result.attachment.path))
+                    mentioned.push(result.attachment);
+            }
+            sendText = removeMentionPaths(trimmed);
+        }
         const images = pastedImages;
-        const files = attachedFiles;
+        const files = [...attachedFiles, ...mentioned];
         const block = renderAttachmentBlock(files);
-        const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
+        const submitted = block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
         setPastedImages([]);
         setAttachedFiles([]);
@@ -345,7 +366,7 @@ export function App(props) {
                 return;
             }
             if (key.return && command !== undefined) {
-                submit(command.name);
+                void submit(command.name);
                 return;
             }
         }
@@ -358,7 +379,7 @@ export function App(props) {
             if (view.pendingQuestion !== null)
                 props.onAnswer(text);
             else
-                submit(text);
+                void submit(text);
             return;
         }
         setCommandIndex(0);

@@ -87,7 +87,10 @@ export function startTui(controller, options = {}) {
             const documents = attachmentPaths === undefined || options.prepareDocuments === undefined
                 ? undefined
                 : await options.prepareDocuments(attachmentPaths);
-            const accepted = await controller.submit(text, images, documents, attachments);
+            const imageNotice = options.imageInputSupported === false && images !== undefined && images.length > 0
+                ? "[attachment notice] the current model does not support image input; images are not sent inline"
+                : null;
+            const accepted = await controller.submit(imageNotice === null ? text : `${text}\n\n${imageNotice}`, options.imageInputSupported === false ? undefined : images, documents, attachments);
             const request = controller.takeNavigationRequest();
             if (request !== null) {
                 await closeSession(request);

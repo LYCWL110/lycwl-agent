@@ -84,9 +84,11 @@ is never extracted from a conversation automatically.
 
 Both front ends accept local files as task attachments:
 
-- TUI: `/attach <path>` adds a path; `/detach` clears them, and
-  `/detach <index>` removes one. `Ctrl+V` pastes clipboard images and stores the
-  bytes as a managed copy so a path fallback exists.
+- TUI: `/attach <path>` adds a path, and `@path` mentions attach a file in the
+  same send. `/detach` clears them and `/detach <index>` removes one. `Ctrl+V`
+  pastes clipboard images and stores the bytes as a managed copy so a path
+  fallback exists. If the current model has no native image input, images are
+  not sent inline and the path is used instead.
 - Web: the paperclip uploads a file, and the folder button accepts a workspace
   path. Uploaded files are stored under `.lycwl/attachments` in the workspace;
   that directory is gitignored. Managed copies are removed when their Session is

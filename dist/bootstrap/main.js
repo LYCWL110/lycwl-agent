@@ -461,6 +461,8 @@ async function startSession() {
                 };
             }
         },
+        imageInputSupported: chosen.kind === "real" &&
+            supportsNativeInput(chosen.config.protocol, chosen.config.model, "image", capabilityCatalog),
         prepareDocuments: async (paths) => {
             if (chosen.kind !== "real")
                 return [];

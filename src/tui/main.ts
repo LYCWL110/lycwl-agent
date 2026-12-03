@@ -35,6 +35,8 @@ export type StartTuiOptions = Readonly<{
   ) => Promise<readonly import("../ports/model-provider.ts").ProviderDocument[]>;
   /** Validate a path when /attach is typed. */
   onAttachPath?: import("./app.ts").AppProps["onAttachPath"];
+  /** False when the current model has no native image input. */
+  imageInputSupported?: boolean;
   /** Injected terminal streams/mount for lifecycle verification. */
   mount?: (element: ReactElement, options: RenderOptions) => Pick<Instance, "rerender" | "unmount">;
 }>;
@@ -126,7 +128,16 @@ export function startTui(
           attachmentPaths === undefined || options.prepareDocuments === undefined
             ? undefined
             : await options.prepareDocuments(attachmentPaths);
-        const accepted = await controller.submit(text, images, documents, attachments);
+        const imageNotice =
+          options.imageInputSupported === false && images !== undefined && images.length > 0
+            ? "[attachment notice] the current model does not support image input; images are not sent inline"
+            : null;
+        const accepted = await controller.submit(
+          imageNotice === null ? text : `${text}\n\n${imageNotice}`,
+          options.imageInputSupported === false ? undefined : images,
+          documents,
+          attachments,
+        );
         const request = controller.takeNavigationRequest();
         if (request !== null) {
           await closeSession(request);

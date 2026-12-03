@@ -20,9 +20,9 @@ still store the uploaded bytes and hand the model a real path to that copy.
   receives an `[attached files]` block, not the bytes.
 - TUI `/attach` validates existence, file type, size and workspace access before
   the path enters the draft. `/detach` clears the draft and `/detach <n>` removes
-  one; the original file is never copied or deleted. Clipboard images are saved
-  as managed copies so they retain a path even when inline image input is not
-  available.
+  one; `@path` mentions attach a path in the same send. The original file is
+  never copied or deleted. Clipboard images are saved as managed copies so they
+  retain a path; if the current model lacks image input, only that path is sent.
 - TUI uses `/attach <path>` and `/detach`; it references the original file.
 - Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
   that copy. The folder button accepts an existing workspace path. The `.lycwl`
