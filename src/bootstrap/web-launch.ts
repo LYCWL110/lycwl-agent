@@ -49,6 +49,8 @@ export type WebLaunchOptions = Readonly<{
   capabilityCatalog: CapabilityCatalog;
   attachmentQuotaBytes?: number;
   attachmentTtlMs?: number;
+  /** Largest PDF sent to the Provider as a native document block. */
+  nativePdfMaxBytes?: number;
   permissionMode: PermissionMode;
   enableSkills: boolean;
   /** Initial Session; the browser can open others through the sidebar. */
@@ -261,6 +263,9 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
     attachments: attachmentStore,
     capabilities: options.capabilityCatalog,
+    ...(options.nativePdfMaxBytes === undefined
+      ? {}
+      : { nativePdfMaxBytes: options.nativePdfMaxBytes }),
     ...(options.onQuit === undefined ? {} : { onQuit: options.onQuit }),
     configuration: {
       read: async (): Promise<WebConfiguration> => {

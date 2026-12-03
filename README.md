@@ -95,6 +95,7 @@ Both front ends accept local files as task attachments:
   the workspace; that directory is gitignored. Managed copies are removed when their Session is
   deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
   override the default 512 MiB quota and 30-day expiry.
+  `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit.
 
 Attachments are sent as local paths, not as file contents. Attachment metadata
 is recorded on the Run's `run_started` event so a resumed Session can see what

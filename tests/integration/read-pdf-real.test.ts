@@ -42,4 +42,36 @@ describe("read_pdf with a real PDF", () => {
     assert.equal(text.status, "succeeded");
     assert.match(text.text ?? "", /Hello PDF fixture/u);
   });
+
+  it("uses the built-in parser when the external tools are absent", async () => {
+    const tool = createReadPdfTool({
+      workspaceRoot: repository,
+      run: async () => {
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      },
+    });
+    const info = await tool.execute({
+      toolCallId: "pdf-3",
+      toolName: "read_pdf",
+      arguments: { path: fixture, info: true },
+    });
+    assert.equal(info.status, "succeeded");
+    assert.match(info.text ?? "", /pages 1/u);
+
+    const text = await tool.execute({
+      toolCallId: "pdf-4",
+      toolName: "read_pdf",
+      arguments: { path: fixture, pages: "1" },
+    });
+    assert.equal(text.status, "succeeded");
+    assert.match(text.text ?? "", /Hello PDF fixture/u);
+
+    const beyond = await tool.execute({
+      toolCallId: "pdf-5",
+      toolName: "read_pdf",
+      arguments: { path: fixture, pages: "2" },
+    });
+    assert.equal(beyond.status, "failed");
+    assert.equal(beyond.safeCode, "pages_out_of_range");
+  });
 });

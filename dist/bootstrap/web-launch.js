@@ -204,6 +204,9 @@ export async function launchWeb(options) {
         listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
         attachments: attachmentStore,
         capabilities: options.capabilityCatalog,
+        ...(options.nativePdfMaxBytes === undefined
+            ? {}
+            : { nativePdfMaxBytes: options.nativePdfMaxBytes }),
         ...(options.onQuit === undefined ? {} : { onQuit: options.onQuit }),
         configuration: {
             read: async () => {

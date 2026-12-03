@@ -21,6 +21,7 @@ import {
 } from "../services/attachments/attachment-availability.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
+import { attachmentLimitsFromEnvironment } from "./attachment-limits.ts";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
 import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.ts";
 import { hasProvider, startConfigFlow } from "./config-flow.ts";
@@ -131,21 +132,7 @@ const capabilityCatalog = mergeCapabilityCatalogs(
   }),
   await loadCapabilityOverrides(directories.config),
 );
-const attachmentLimits = attachmentLimitsFromEnvironment();
-
-function attachmentLimitsFromEnvironment(): Readonly<{
-  quotaBytes?: number;
-  ttlMs?: number;
-}> {
-  const quota = Number(process.env["LYCWL_ATTACHMENT_QUOTA_BYTES"]);
-  const ttlDays = Number(process.env["LYCWL_ATTACHMENT_TTL_DAYS"]);
-  return {
-    ...(Number.isSafeInteger(quota) && quota > 0 ? { quotaBytes: quota } : {}),
-    ...(Number.isSafeInteger(ttlDays) && ttlDays > 0
-      ? { ttlMs: ttlDays * 24 * 60 * 60 * 1000 }
-      : {}),
-  };
-}
+const attachmentLimits = attachmentLimitsFromEnvironment(process.env);
 
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
   process.stderr.write(
@@ -524,7 +511,7 @@ async function startSession(): Promise<void> {
             const attachment = await store.fromPath(requested, sessionId);
             if (
               attachment.kind !== "pdf" ||
-              attachment.bytes > 8 * 1024 * 1024 ||
+              attachment.bytes > attachmentLimits.nativePdfMaxBytes ||
               !supportsNativeInput(
                 chosen.config.protocol,
                 chosen.config.model,
@@ -583,6 +570,7 @@ async function startWebSession(): Promise<void> {
       ? {}
       : { attachmentQuotaBytes: attachmentLimits.quotaBytes }),
     ...(attachmentLimits.ttlMs === undefined ? {} : { attachmentTtlMs: attachmentLimits.ttlMs }),
+    nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
     write: (text) => process.stderr.write(`${text}\n`),
     onQuit: () => process.exit(0),
   });

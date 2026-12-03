@@ -16,6 +16,7 @@ import { sessionLabel } from "../domain/session/session-catalog.js";
 import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentAvailability, } from "../services/attachments/attachment-availability.js";
 import { createTuiController } from "../tui/controller.js";
 import { startTui } from "../tui/main.js";
+import { attachmentLimitsFromEnvironment } from "./attachment-limits.js";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.js";
 import { loadCapabilityOverrides, mergeCapabilityCatalogs } from "./capability-overrides.js";
 import { hasProvider, startConfigFlow } from "./config-flow.js";
@@ -112,17 +113,7 @@ if (args.includes("--setup")) {
 const capabilityCatalog = mergeCapabilityCatalogs(await loadModelsDevCatalog({
     cacheFile: path.join(dataDirectory, "models-dev.json"),
 }), await loadCapabilityOverrides(directories.config));
-const attachmentLimits = attachmentLimitsFromEnvironment();
-function attachmentLimitsFromEnvironment() {
-    const quota = Number(process.env["LYCWL_ATTACHMENT_QUOTA_BYTES"]);
-    const ttlDays = Number(process.env["LYCWL_ATTACHMENT_TTL_DAYS"]);
-    return {
-        ...(Number.isSafeInteger(quota) && quota > 0 ? { quotaBytes: quota } : {}),
-        ...(Number.isSafeInteger(ttlDays) && ttlDays > 0
-            ? { ttlMs: ttlDays * 24 * 60 * 60 * 1000 }
-            : {}),
-    };
-}
+const attachmentLimits = attachmentLimitsFromEnvironment(process.env);
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
     process.stderr.write("note: --write and --shell are ignored; writes and shell are enabled by default. Use --read-only to opt out.\n");
 }
@@ -476,7 +467,7 @@ async function startSession() {
                 try {
                     const attachment = await store.fromPath(requested, sessionId);
                     if (attachment.kind !== "pdf" ||
-                        attachment.bytes > 8 * 1024 * 1024 ||
+                        attachment.bytes > attachmentLimits.nativePdfMaxBytes ||
                         !supportsNativeInput(chosen.config.protocol, chosen.config.model, "pdf", capabilityCatalog))
                         continue;
                     documents.push({
@@ -527,6 +518,7 @@ async function startWebSession() {
             ? {}
             : { attachmentQuotaBytes: attachmentLimits.quotaBytes }),
         ...(attachmentLimits.ttlMs === undefined ? {} : { attachmentTtlMs: attachmentLimits.ttlMs }),
+        nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
         write: (text) => process.stderr.write(`${text}\n`),
         onQuit: () => process.exit(0),
     });

@@ -33,7 +33,9 @@ still store the uploaded bytes and hand the model a real path to that copy.
   real directories inside the workspace. Removing an attachment never deletes the
   source file; managed copies can be removed separately by path.
 - `read_pdf` extracts text with `pdftotext` and page count with `pdfinfo`, page
-  ranges included. It is read-only, workspace-scoped, and fails closed with
+  ranges included. When those binaries are absent it falls back to a built-in
+  parser that inflates FlateDecode streams and honours ToUnicode CMaps; it does
+  not render pages. It is read-only, workspace-scoped, and fails closed with
   `pdf_tool_unavailable` or `pdf_no_text`; OCR and rendering are not automatic.
 - Images continue to use the existing structured image input where the Provider
   supports it. Non-image attachments are never base64-encoded into prompt text.
@@ -47,7 +49,8 @@ is the intended tradeoff.
 Native PDF input is capability-gated: the protocol must support PDF and the
 exact model id must declare `application/pdf` in its models.dev input modalities.
 Such models receive a `document` or `input_file` block when the PDF is at most
-8 MiB; every other model gets the path and `read_pdf`. A media-specific 4xx
+8 MiB; every other model gets the path and `read_pdf`. The limit is configurable
+with `LYCWL_NATIVE_PDF_MAX_BYTES`. A media-specific 4xx
 rejection is retried once without native attachments; authentication, rate
 limiting, redirects and transport failures never trigger that fallback. The models.dev catalogue
 is cached under the state directory so offline launches keep their capability
@@ -61,8 +64,8 @@ against a 512 MiB default quota and pruned after 30 days, both configurable with
 `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
 at the attach step. Attachment metadata is persisted on the `run_started` event;
-resuming re-checks each path and reports missing, changed, or unsafe files.
-Rendering the metadata as chips remains a later UI step.
+resuming re-checks each path and reports missing, changed, or unsafe files, then
+renders the metadata as attachment chips in both transcripts.
 
 ## Reassessment Conditions
 

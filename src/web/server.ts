@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 import { renderAttachmentBlock } from "../domain/attachment/attachment.ts";
 import { type CapabilityCatalog, supportsNativeInput } from "../domain/attachment/capabilities.ts";
+import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.ts";
 import { isContextWindow } from "../domain/config/model-context.ts";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.ts";
 import type { ProviderDocument } from "../ports/model-provider.ts";
@@ -67,6 +68,8 @@ export type WebServerOptions = Readonly<{
   attachments?: WebAttachmentService;
   /** Exact model-id input modalities from models.dev, when available. */
   capabilities?: CapabilityCatalog;
+  /** Largest PDF sent to the Provider as a native document block. */
+  nativePdfMaxBytes?: number;
   log?: (message: string) => void;
 }>;
 
@@ -654,7 +657,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         for (const attachment of resolved) {
           if (
             attachment.kind !== "pdf" ||
-            attachment.bytes > 8 * 1024 * 1024 ||
+            attachment.bytes > (options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES) ||
             !supportsNativeInput(
               configuration.protocol,
               configuration.model,

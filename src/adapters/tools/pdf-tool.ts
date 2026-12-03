@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import type {
   ToolDefinition,
   ToolExecutionRequest,
@@ -10,6 +10,7 @@ import {
   classifySensitiveRead,
   resolveWorkspacePath,
 } from "../../services/permission/workspace-path.ts";
+import { extractPdfText, type JsPdfText } from "./pdf-js.ts";
 
 const OUTPUT_MAX_CHARS = 20_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -72,7 +73,16 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
       if (info.size > MAX_PDF_BYTES)
         return { status: "failed", safeCode: "pdf_too_large", text: null };
 
-      const pages = await readPageCount(resolved.value.absolutePath, run);
+      let jsPdf: Promise<JsPdfText | null> | null = null;
+      const loadJsPdf = (): Promise<JsPdfText | null> => {
+        if (jsPdf === null)
+          jsPdf = readFile(resolved.value.absolutePath)
+            .then((bytes) => extractPdfText(bytes))
+            .catch(() => null);
+        return jsPdf;
+      };
+
+      const pages = await readPageCount(resolved.value.absolutePath, run, loadJsPdf);
       if (parsed.value.info === true) {
         return {
           status: "succeeded",
@@ -95,26 +105,30 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
         resolved.value.absolutePath,
         "-",
       ];
-      let result: PdfCommandResult;
+      let text: string | null = null;
+      let failureCode = "pdf_extract_failed";
       try {
-        result = await run("pdftotext", args);
+        const result = await run("pdftotext", args);
+        if (result.code === 0) {
+          text = result.stdout.trim();
+        } else {
+          // A missing binary and a damaged file both need the JS fallback: the
+          // external tool is the fast path, not the only path.
+          failureCode =
+            result.stderr.trim().length > 0 ? "pdf_extract_failed" : "pdf_tool_unavailable";
+        }
       } catch (error) {
         const code =
           typeof error === "object" && error !== null && "code" in error ? error.code : null;
-        return {
-          status: "failed",
-          safeCode: code === "ENOENT" ? "pdf_tool_unavailable" : "pdf_extract_failed",
-          text: null,
-        };
+        failureCode = code === "ENOENT" ? "pdf_tool_unavailable" : "pdf_extract_failed";
       }
-      if (result.code !== 0) {
-        return {
-          status: "failed",
-          safeCode: result.stderr.trim().length > 0 ? "pdf_extract_failed" : "pdf_tool_unavailable",
-          text: null,
-        };
+      if (text === null) {
+        const parsedPdf = await loadJsPdf();
+        if (parsedPdf !== null) text = jsTextForRange(parsedPdf, range);
       }
-      const text = result.stdout.trim();
+      if (text === null) {
+        return { status: "failed", safeCode: failureCode, text: null };
+      }
       if (text.length === 0) {
         return {
           status: "failed",
@@ -184,17 +198,34 @@ function parsePageRange(
 async function readPageCount(
   file: string,
   run: (command: string, args: readonly string[]) => Promise<PdfCommandResult>,
+  loadJsPdf: () => Promise<JsPdfText | null>,
 ): Promise<number | null> {
   try {
     const result = await run("pdfinfo", [file]);
-    if (result.code !== 0) return null;
-    const match = /^Pages:\s+(\d+)\s*$/m.exec(result.stdout);
-    if (match === null) return null;
-    const pages = Number(match[1]);
-    return Number.isSafeInteger(pages) && pages > 0 ? pages : null;
+    if (result.code === 0) {
+      const match = /^Pages:\s+(\d+)\s*$/m.exec(result.stdout);
+      if (match !== null) {
+        const pages = Number(match[1]);
+        if (Number.isSafeInteger(pages) && pages > 0) return pages;
+      }
+    }
   } catch {
-    return null;
+    // Fall through to the built-in parser.
   }
+  const parsed = await loadJsPdf();
+  return parsed?.pageCount ?? null;
+}
+
+function jsTextForRange(
+  parsed: JsPdfText,
+  range: Readonly<{ first?: number; last?: number }>,
+): string {
+  const first = range.first ?? 1;
+  const last = range.last ?? parsed.pages.length;
+  return parsed.pages
+    .slice(first - 1, last)
+    .join("\n\n")
+    .trim();
 }
 
 function runPdfCommand(command: string, args: readonly string[]): Promise<PdfCommandResult> {

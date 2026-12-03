@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { renderAttachmentBlock } from "../domain/attachment/attachment.js";
 import { supportsNativeInput } from "../domain/attachment/capabilities.js";
+import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
 import { isContextWindow } from "../domain/config/model-context.js";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
@@ -555,7 +556,7 @@ export async function startWebServer(options) {
                 configuration.model !== null) {
                 for (const attachment of resolved) {
                     if (attachment.kind !== "pdf" ||
-                        attachment.bytes > 8 * 1024 * 1024 ||
+                        attachment.bytes > (options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES) ||
                         !supportsNativeInput(configuration.protocol, configuration.model, "pdf", options.capabilities ?? new Map()))
                         continue;
                     try {
