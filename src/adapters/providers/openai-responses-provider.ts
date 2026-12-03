@@ -16,6 +16,7 @@ import {
   providerHttpsPostStream,
 } from "./provider-http.ts";
 import {
+  classifyAttachmentRejection,
   classifyHttpStatus,
   isRecord,
   parseJsonBody,
@@ -141,7 +142,14 @@ export class OpenAiResponsesProvider implements ModelProvider {
       posted.headers,
       OPENAI_RESPONSES_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          OPENAI_RESPONSES_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     return interpretResponsesResponse(posted.bodyText);
   }
@@ -203,7 +211,14 @@ export class OpenAiResponsesProvider implements ModelProvider {
       posted.headers,
       OPENAI_RESPONSES_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          OPENAI_RESPONSES_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     // A provider that ignored `stream` answered with a normal JSON body.
     if (posted.bodyText.length > 0) return interpretResponsesResponse(posted.bodyText);

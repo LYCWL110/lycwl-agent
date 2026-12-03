@@ -2,6 +2,8 @@ import { beginModelRequest } from "../../domain/model-request/model-request-stat
 const MAX_TRANSIENT_RETRIES = 2;
 export async function completeWithBoundedRetries(dependencies, modelRequestId, conversation) {
     const limit = dependencies.attemptLimit ?? MAX_TRANSIENT_RETRIES + 1;
+    let effectiveConversation = conversation;
+    let attachmentFallbackUsed = false;
     for (let attemptNo = dependencies.attemptStart ?? 1; attemptNo <= limit; attemptNo += 1) {
         if (dependencies.signal?.aborted)
             return cancelled();
@@ -40,7 +42,7 @@ export async function completeWithBoundedRetries(dependencies, modelRequestId, c
             // Snapshot the conversation: the Run keeps appending to its own array, and a
             // provider that held the live reference would observe later turns inside a
             // request it already sent. A retry must also see exactly what was sent.
-            conversation: [...conversation],
+            conversation: [...effectiveConversation],
             ...(dependencies.tools === undefined ? {} : { tools: dependencies.tools }),
             ...(dependencies.compaction === undefined ? {} : { compaction: dependencies.compaction }),
             ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
@@ -70,6 +72,13 @@ export async function completeWithBoundedRetries(dependencies, modelRequestId, c
             return { kind: "authentication_failure", safeCode: completion.safeCode };
         }
         if (completion.kind === "invalid_response") {
+            if (!attachmentFallbackUsed &&
+                completion.safeCode.endsWith("_attachment_rejected") &&
+                hasNativeAttachments(effectiveConversation)) {
+                attachmentFallbackUsed = true;
+                effectiveConversation = stripNativeAttachments(effectiveConversation);
+                continue;
+            }
             return { kind: "invalid_response", safeCode: completion.safeCode };
         }
         if (attemptNo >= limit) {
@@ -92,6 +101,12 @@ export async function completeWithBoundedRetries(dependencies, modelRequestId, c
 }
 function cancelled() {
     return { kind: "cancelled", safeCode: "model_request_cancelled" };
+}
+function hasNativeAttachments(conversation) {
+    return conversation.some((item) => item.kind === "user" && ((item.images?.length ?? 0) > 0 || (item.documents?.length ?? 0) > 0));
+}
+function stripNativeAttachments(conversation) {
+    return conversation.map((item) => item.kind === "user" ? { kind: "user", text: item.text } : item);
 }
 /** Late completions from adapters that ignore the signal cannot resume the Run. */
 async function untilAborted(operation, signal) {

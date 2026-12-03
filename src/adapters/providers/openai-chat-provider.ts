@@ -17,6 +17,7 @@ import {
   providerHttpsPostStream,
 } from "./provider-http.ts";
 import {
+  classifyAttachmentRejection,
   classifyHttpStatus,
   isRecord,
   parseJsonBody,
@@ -138,7 +139,14 @@ export class OpenAiChatProvider implements ModelProvider {
       posted.headers,
       OPENAI_CHAT_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          OPENAI_CHAT_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     return interpretChatResponse(posted.bodyText);
   }
@@ -199,7 +207,14 @@ export class OpenAiChatProvider implements ModelProvider {
       posted.headers,
       OPENAI_CHAT_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          OPENAI_CHAT_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     // A provider that ignored `stream` answered with a normal JSON body.
     if (posted.bodyText.length > 0) return interpretChatResponse(posted.bodyText);

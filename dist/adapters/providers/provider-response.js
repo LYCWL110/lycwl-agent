@@ -59,6 +59,23 @@ export function classifyHttpStatus(status, headers, providerLabel) {
     // Other 4xx: the request itself is wrong, so retrying sends the same wrong request.
     return { kind: "invalid_response", safeCode: `${providerLabel}_request_rejected` };
 }
+/**
+ * Narrow 4xx rejection that names a media/attachment problem.
+ *
+ * Authentication, rate limiting, redirects, 5xx and transport failures are
+ * classified before this helper, so only a request-level media error reaches it.
+ * The body is untrusted, so the result contains no vendor text.
+ */
+export function classifyAttachmentRejection(status, bodyText, providerLabel) {
+    if (status !== 400 && status !== 413 && status !== 415 && status !== 422)
+        return null;
+    const text = bodyText.toLowerCase();
+    const mentionsMedia = /\b(image|images|document|documents|pdf|file|files|media|content[ _-]?type|attachment)\b/u.test(text);
+    const mentionsRejection = /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support)\b/u.test(text);
+    return mentionsMedia && mentionsRejection
+        ? { kind: "invalid_response", safeCode: `${providerLabel}_attachment_rejected` }
+        : null;
+}
 export function parseJsonBody(bodyText) {
     try {
         return { ok: true, value: JSON.parse(bodyText) };

@@ -47,7 +47,9 @@ is the intended tradeoff.
 Native PDF input is capability-gated: the protocol must support PDF and the
 exact model id must declare `application/pdf` in its models.dev input modalities.
 Such models receive a `document` or `input_file` block when the PDF is at most
-8 MiB; every other model gets the path and `read_pdf`. The models.dev catalogue
+8 MiB; every other model gets the path and `read_pdf`. A media-specific 4xx
+rejection is retried once without native attachments; authentication, rate
+limiting, redirects and transport failures never trigger that fallback. The models.dev catalogue
 is cached under the state directory so offline launches keep their capability
 knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support. A user-owned

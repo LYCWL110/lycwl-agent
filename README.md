@@ -104,7 +104,8 @@ or `shell`. Images use the existing
 inline image path when the Provider accepts image content. PDFs are sent as a
 native document block when the selected protocol supports it and the models.dev
 catalog declares PDF input for that exact model; unknown models use the path
-plus `read_pdf`. The catalog is cached under the state directory for offline
+plus `read_pdf`. If a Provider rejects the native media with a media-specific
+4xx, the request is retried once without native attachments and keeps the paths. The catalog is cached under the state directory for offline
 use and refreshed on startup when no cache exists.
 
 ## Browser interface

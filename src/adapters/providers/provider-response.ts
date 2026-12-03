@@ -92,6 +92,33 @@ export function classifyHttpStatus(
   return { kind: "invalid_response", safeCode: `${providerLabel}_request_rejected` };
 }
 
+/**
+ * Narrow 4xx rejection that names a media/attachment problem.
+ *
+ * Authentication, rate limiting, redirects, 5xx and transport failures are
+ * classified before this helper, so only a request-level media error reaches it.
+ * The body is untrusted, so the result contains no vendor text.
+ */
+export function classifyAttachmentRejection(
+  status: number,
+  bodyText: string,
+  providerLabel: string,
+): ProviderCompletion | null {
+  if (status !== 400 && status !== 413 && status !== 415 && status !== 422) return null;
+  const text = bodyText.toLowerCase();
+  const mentionsMedia =
+    /\b(image|images|document|documents|pdf|file|files|media|content[ _-]?type|attachment)\b/u.test(
+      text,
+    );
+  const mentionsRejection =
+    /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support)\b/u.test(
+      text,
+    );
+  return mentionsMedia && mentionsRejection
+    ? { kind: "invalid_response", safeCode: `${providerLabel}_attachment_rejected` }
+    : null;
+}
+
 export type ParsedJson =
   | Readonly<{ ok: true; value: unknown }>
   | Readonly<{ ok: false; code: "not_json" }>;

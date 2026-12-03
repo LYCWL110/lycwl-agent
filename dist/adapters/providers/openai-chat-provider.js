@@ -1,7 +1,7 @@
 import { protocolEndpoint } from "../../domain/config/provider-config.js";
 import { parseOpenAiChatUsage } from "../../domain/model-request/token-usage.js";
 import { providerHttpsPost, providerHttpsPostStream, } from "./provider-http.js";
-import { classifyHttpStatus, isRecord, parseJsonBody, requireString, transportFailure, } from "./provider-response.js";
+import { classifyAttachmentRejection, classifyHttpStatus, isRecord, parseJsonBody, requireString, transportFailure, } from "./provider-response.js";
 /**
  * OpenAI Chat Completions adapter.
  *
@@ -70,7 +70,7 @@ export class OpenAiChatProvider {
             return transportFailure(posted.code);
         const statusOutcome = classifyHttpStatus(posted.status, posted.headers, OPENAI_CHAT_DEFAULTS.providerLabel);
         if (statusOutcome !== null)
-            return statusOutcome;
+            return (classifyAttachmentRejection(posted.status, posted.bodyText, OPENAI_CHAT_DEFAULTS.providerLabel) ?? statusOutcome);
         return interpretChatResponse(posted.bodyText);
     }
     async stream(request, onDelta) {
@@ -111,7 +111,7 @@ export class OpenAiChatProvider {
             return transportFailure(posted.code);
         const statusOutcome = classifyHttpStatus(posted.status, posted.headers, OPENAI_CHAT_DEFAULTS.providerLabel);
         if (statusOutcome !== null)
-            return statusOutcome;
+            return (classifyAttachmentRejection(posted.status, posted.bodyText, OPENAI_CHAT_DEFAULTS.providerLabel) ?? statusOutcome);
         // A provider that ignored `stream` answered with a normal JSON body.
         if (posted.bodyText.length > 0)
             return interpretChatResponse(posted.bodyText);

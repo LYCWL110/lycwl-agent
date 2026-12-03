@@ -19,6 +19,7 @@ import {
   providerHttpsPostStream,
 } from "./provider-http.ts";
 import {
+  classifyAttachmentRejection,
   classifyHttpStatus,
   isRecord,
   parseJsonBody,
@@ -155,7 +156,14 @@ export class AnthropicProvider implements ModelProvider {
       posted.headers,
       ANTHROPIC_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          ANTHROPIC_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     return interpretMessageResponse(posted.bodyText);
   }
@@ -223,7 +231,14 @@ export class AnthropicProvider implements ModelProvider {
       posted.headers,
       ANTHROPIC_DEFAULTS.providerLabel,
     );
-    if (statusOutcome !== null) return statusOutcome;
+    if (statusOutcome !== null)
+      return (
+        classifyAttachmentRejection(
+          posted.status,
+          posted.bodyText,
+          ANTHROPIC_DEFAULTS.providerLabel,
+        ) ?? statusOutcome
+      );
 
     // A provider that ignored `stream` answered with a normal JSON body.
     if (posted.bodyText.length > 0) return interpretMessageResponse(posted.bodyText);
