@@ -13,6 +13,7 @@ import { readMcpServerEntries } from "../domain/config/mcp-edit.js";
 import { readProviderConfig } from "../domain/config/provider-config.js";
 import { filterChildEnvironment } from "../domain/process/shell.js";
 import { sessionLabel } from "../domain/session/session-catalog.js";
+import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentAvailability, } from "../services/attachments/attachment-availability.js";
 import { createTuiController } from "../tui/controller.js";
 import { startTui } from "../tui/main.js";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.js";
@@ -251,6 +252,9 @@ async function startSession() {
         process.stderr.write("Provider configuration is required. Run `lycwl --setup` to see the configuration paths.\n");
         process.exit(1);
     }
+    const attachmentWarnings = attachmentAvailabilityWarnings(await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)));
+    if (attachmentWarnings.length > 0)
+        process.stderr.write(`${attachmentWarnings.join("\n")}\n\n`);
     process.stderr.write(`${describeSelection(chosen).join("\n")}\n\n`);
     startTui(createTuiController({
         ...(chosen.kind === "real" ? { memory: chosen.memory } : {}),

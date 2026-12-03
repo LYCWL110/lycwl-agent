@@ -58,8 +58,8 @@ against a 512 MiB default quota and pruned after 30 days, both configurable with
 `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
 attachment paths inside the workspace, so original paths outside it are refused
 at the attach step. Attachment metadata is persisted on the `run_started` event;
-restoring attachment chips and revalidating missing files on resume is a later
-step.
+resuming re-checks each path and reports missing, changed, or unsafe files.
+Rendering the metadata as chips remains a later UI step.
 
 ## Reassessment Conditions
 

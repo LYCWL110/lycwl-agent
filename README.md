@@ -95,7 +95,8 @@ Both front ends accept local files as task attachments:
 
 Attachments are sent as local paths, not as file contents. Attachment metadata
 is recorded on the Run's `run_started` event so a resumed Session can see what
-was attached. The model reads contents on demand with `read_file`, `read_pdf`,
+was attached. Resuming also re-checks every path and reports missing, changed,
+or unsafe files. The model reads contents on demand with `read_file`, `read_pdf`,
 or `shell`. Images use the existing
 inline image path when the Provider accepts image content. PDFs are sent as a
 native document block when the selected protocol supports it and the models.dev

@@ -8,6 +8,11 @@ import type { CapabilityCatalog } from "../domain/attachment/capabilities.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readProviderConfig, validateProviderConfig } from "../domain/config/provider-config.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
+import {
+  attachmentAvailabilityWarnings,
+  attachmentsFromEvents,
+  checkAttachmentAvailability,
+} from "../services/attachments/attachment-availability.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { bundledAssetSource } from "../web/assets.ts";
 import type {
@@ -207,6 +212,12 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
       sessionCatalog,
     });
 
+    const attachmentWarnings =
+      chosen.kind === "real"
+        ? attachmentAvailabilityWarnings(
+            await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)),
+          )
+        : [];
     return {
       sessionId,
       controller,
@@ -216,7 +227,7 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
       demo: chosen.kind !== "real",
       warnings:
         chosen.kind === "real"
-          ? chosen.warnings
+          ? [...chosen.warnings, ...attachmentWarnings]
           : ["尚未配置 Provider，请在设置中填写接口地址、模型和 API Key。"],
     };
   };

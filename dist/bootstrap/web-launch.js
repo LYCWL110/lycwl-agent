@@ -7,6 +7,7 @@ import { createSessionCatalog } from "../adapters/windows/session-catalog.js";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.js";
 import { readProviderConfig, validateProviderConfig } from "../domain/config/provider-config.js";
 import { sessionLabel } from "../domain/session/session-catalog.js";
+import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentAvailability, } from "../services/attachments/attachment-availability.js";
 import { createTuiController } from "../tui/controller.js";
 import { bundledAssetSource } from "../web/assets.js";
 import { startWebServer } from "../web/server.js";
@@ -162,6 +163,9 @@ export async function launchWeb(options) {
             },
             sessionCatalog,
         });
+        const attachmentWarnings = chosen.kind === "real"
+            ? attachmentAvailabilityWarnings(await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)))
+            : [];
         return {
             sessionId,
             controller,
@@ -170,7 +174,7 @@ export async function launchWeb(options) {
             contextWindow: chosen.kind === "real" ? chosen.config.contextWindow : null,
             demo: chosen.kind !== "real",
             warnings: chosen.kind === "real"
-                ? chosen.warnings
+                ? [...chosen.warnings, ...attachmentWarnings]
                 : ["尚未配置 Provider，请在设置中填写接口地址、模型和 API Key。"],
         };
     };

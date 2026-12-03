@@ -14,6 +14,11 @@ import type { CatalogModel } from "../domain/config/model-catalog.ts";
 import { readProviderConfig } from "../domain/config/provider-config.ts";
 import { filterChildEnvironment } from "../domain/process/shell.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
+import {
+  attachmentAvailabilityWarnings,
+  attachmentsFromEvents,
+  checkAttachmentAvailability,
+} from "../services/attachments/attachment-availability.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
 import { createAttachmentStore, deleteSessionAttachments } from "./attachment-store.ts";
@@ -289,6 +294,10 @@ async function startSession(): Promise<void> {
     );
     process.exit(1);
   }
+  const attachmentWarnings = attachmentAvailabilityWarnings(
+    await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)),
+  );
+  if (attachmentWarnings.length > 0) process.stderr.write(`${attachmentWarnings.join("\n")}\n\n`);
   process.stderr.write(`${describeSelection(chosen).join("\n")}\n\n`);
   startTui(
     createTuiController({
