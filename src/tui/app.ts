@@ -1,6 +1,11 @@
 import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, type ReactElement, useMemo, useState } from "react";
-import { renderAttachmentPaths } from "../domain/attachment/attachment.ts";
+import {
+  type Attachment,
+  attachmentKindOf,
+  mediaTypeOf,
+  renderAttachmentBlock,
+} from "../domain/attachment/attachment.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
 import {
@@ -57,6 +62,31 @@ const APPROVAL_PURPOSES: Readonly<Record<string, string>> = {
   web_search: "搜索网络",
 };
 
+function stripQuotes(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'"))
+      return value.slice(1, -1);
+  }
+  return value;
+}
+
+function fallbackAttachment(requested: string): Attachment {
+  const name = requested.split(/[\\/]/u).at(-1) || requested;
+  const mediaType = mediaTypeOf(name);
+  return {
+    id: requested,
+    name,
+    path: requested,
+    mediaType,
+    bytes: 0,
+    kind: attachmentKindOf(name, mediaType),
+    source: "user",
+    ownership: "original",
+  };
+}
+
 export type AppProps = Readonly<{
   view: TuiViewState;
   // biome-ignore lint/suspicious/noConfusingVoidType: Existing submit callbacks may acknowledge without a return value.
@@ -65,6 +95,12 @@ export type AppProps = Readonly<{
     images?: readonly ProviderImage[],
     attachmentPaths?: readonly string[],
   ) => void | boolean | Promise<undefined | boolean>;
+  /** Validate and describe a path before it enters the composer. */
+  onAttachPath?: (
+    path: string,
+  ) => Promise<
+    Readonly<{ ok: true; attachment: Attachment }> | Readonly<{ ok: false; message: string }>
+  >;
   /**
    * Read an image from the system clipboard.
    *
@@ -142,7 +178,7 @@ export function App(props: AppProps): ReactElement {
    * and then cleared, which matches how a text draft behaves.
    */
   const [pastedImages, setPastedImages] = useState<readonly ProviderImage[]>([]);
-  const [attachedFiles, setAttachedFiles] = useState<readonly string[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<readonly Attachment[]>([]);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const draft = editor.value;
   const [scroll, setScroll] = useState<number | null>(null);
@@ -219,15 +255,27 @@ export function App(props: AppProps): ReactElement {
     });
   }
 
+  async function attachPath(requested: string): Promise<void> {
+    const result =
+      props.onAttachPath === undefined
+        ? { ok: true as const, attachment: fallbackAttachment(requested) }
+        : await props.onAttachPath(requested);
+    if (!result.ok) {
+      setImageNotice(result.message);
+      return;
+    }
+    setAttachedFiles((current) => [...current, result.attachment]);
+    setImageNotice(
+      `${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`,
+    );
+  }
+
   function submit(text: string): void {
     const trimmed = text.trim();
     const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
     if (attach !== null) {
-      const requested = attach[1]?.trim() ?? "";
-      if (requested.length > 0) {
-        setAttachedFiles((current) => [...current, requested]);
-        setImageNotice(`attached ${requested}`);
-      }
+      const requested = stripQuotes(attach[1]?.trim() ?? "");
+      if (requested.length > 0) void attachPath(requested);
       setEditor({ value: "", cursor: 0 });
       setScroll(null);
       return;
@@ -241,7 +289,7 @@ export function App(props: AppProps): ReactElement {
     }
     const images = pastedImages;
     const files = attachedFiles;
-    const block = renderAttachmentPaths(files);
+    const block = renderAttachmentBlock(files);
     const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
     setEditor({ value: "", cursor: 0 });
     setPastedImages([]);
@@ -252,7 +300,7 @@ export function App(props: AppProps): ReactElement {
       props.onSubmit(
         submitted,
         images.length === 0 ? undefined : images,
-        files.length === 0 ? undefined : files,
+        files.length === 0 ? undefined : files.map((attachment) => attachment.path),
       ),
     ).then((accepted) => {
       if (accepted === false)

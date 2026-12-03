@@ -33,6 +33,8 @@ export type StartTuiOptions = Readonly<{
   prepareDocuments?: (
     paths: readonly string[],
   ) => Promise<readonly import("../ports/model-provider.ts").ProviderDocument[]>;
+  /** Validate a path when /attach is typed. */
+  onAttachPath?: import("./app.ts").AppProps["onAttachPath"];
   /** Injected terminal streams/mount for lifecycle verification. */
   mount?: (element: ReactElement, options: RenderOptions) => Pick<Instance, "rerender" | "unmount">;
 }>;
@@ -91,6 +93,7 @@ export function startTui(
       ...(options.readClipboardImage === undefined
         ? {}
         : { onPasteImage: options.readClipboardImage }),
+      ...(options.onAttachPath === undefined ? {} : { onAttachPath: options.onAttachPath }),
       onMcpAdd: (entry) => {
         void controller.addMcpServer(entry).then(refresh);
       },

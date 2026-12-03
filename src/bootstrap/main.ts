@@ -431,6 +431,17 @@ async function startSession(): Promise<void> {
     {
       ...(chosen.kind === "real" ? { modelLabel: chosen.config.model } : {}),
       readClipboardImage: () => clipboardReader.readImage(),
+      onAttachPath: async (requested) => {
+        try {
+          const store = createAttachmentStore({ workspaceRoot: process.cwd() });
+          return { ok: true, attachment: await store.fromPath(requested, sessionId) };
+        } catch (error) {
+          return {
+            ok: false,
+            message: error instanceof Error ? error.message : "attachment path is invalid",
+          };
+        }
+      },
       prepareDocuments: async (paths) => {
         if (chosen.kind !== "real") return [];
         const store = createAttachmentStore({ workspaceRoot: process.cwd() });

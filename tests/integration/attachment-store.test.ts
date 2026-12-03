@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -42,6 +42,33 @@ describe("attachment store", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it(
+    "refuses a symlinked attachment directory",
+    { skip: process.platform === "win32" },
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+      const outside = await mkdtemp(path.join(tmpdir(), "lycwl-outside-"));
+      try {
+        await symlink(outside, path.join(root, ".lycwl"));
+        const store = createAttachmentStore({ workspaceRoot: root });
+        await assert.rejects(
+          store.upload(
+            {
+              name: "notes.txt",
+              mediaType: "text/plain",
+              base64: Buffer.from("x", "utf8").toString("base64"),
+            },
+            "session-1",
+          ),
+          { code: "unsafe_storage" },
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("refuses a path outside the workspace", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));

@@ -16,14 +16,20 @@ still store the uploaded bytes and hand the model a real path to that copy.
 ## Decision
 
 - Attachments are local paths plus metadata (`id`, `name`, `path`, `mediaType`,
-  `bytes`, `kind`). The model receives an `[attached files]` block, not the bytes.
+  `bytes`, `kind`, `source`, `sessionId`, `createdAt`, `ownership`). The model
+  receives an `[attached files]` block, not the bytes.
+- TUI `/attach` validates existence, file type, size and workspace access before
+  the path enters the draft. `/detach` clears the draft; the original file is
+  never copied or deleted.
 - TUI uses `/attach <path>` and `/detach`; it references the original file.
 - Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
   that copy. The folder button accepts an existing workspace path. The `.lycwl`
   directory is gitignored.
 - Before submission the server revalidates every path: workspace containment,
-  regular file, no symbolic link, size limit. Removing an attachment never deletes
-  the source file.
+  regular file, no symbolic link, size limit. The managed `.lycwl` and
+  `attachments` directories are checked with `lstat`/`realpath` and must remain
+  real directories inside the workspace. Removing an attachment never deletes the
+  source file; managed copies can be removed separately by path.
 - `read_pdf` extracts text with `pdftotext` and page count with `pdfinfo`, page
   ranges included. It is read-only, workspace-scoped, and fails closed with
   `pdf_tool_unavailable` or `pdf_no_text`; OCR and rendering are not automatic.
@@ -43,9 +49,10 @@ Model capability is intentionally conservative: unknown models are text-only,
 and PDF support is never inferred from image support.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
-they must be cleaned up separately when a session is deleted. The TUI's original
-paths may be outside the workspace, in which case `read_file` keeps its existing
-approval rule and `read_pdf` refuses with `outside_workspace`.
+they must be cleaned up separately when a session is deleted. The TUI validates
+attachment paths inside the workspace, so original paths outside it are refused
+at the attach step. Session-event persistence of attachment metadata and
+automatic cleanup/quota enforcement are not part of this decision yet.
 
 ## Reassessment Conditions
 

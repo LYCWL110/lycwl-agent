@@ -53,6 +53,7 @@ export function startTui(controller, options = {}) {
         ...(options.readClipboardImage === undefined
             ? {}
             : { onPasteImage: options.readClipboardImage }),
+        ...(options.onAttachPath === undefined ? {} : { onAttachPath: options.onAttachPath }),
         onMcpAdd: (entry) => {
             void controller.addMcpServer(entry).then(refresh);
         },

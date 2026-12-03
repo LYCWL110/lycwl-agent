@@ -8,6 +8,9 @@
  */
 export type AttachmentKind = "image" | "pdf" | "text" | "binary";
 
+export type AttachmentSource = "user" | "upload";
+export type AttachmentOwnership = "original" | "managed";
+
 export type Attachment = Readonly<{
   id: string;
   name: string;
@@ -15,6 +18,10 @@ export type Attachment = Readonly<{
   mediaType: string;
   bytes: number;
   kind: AttachmentKind;
+  source?: AttachmentSource;
+  sessionId?: string;
+  createdAt?: string;
+  ownership?: AttachmentOwnership;
 }>;
 
 const TEXT_EXTENSIONS = new Set([

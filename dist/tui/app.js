@@ -1,6 +1,6 @@
 import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, useMemo, useState } from "react";
-import { renderAttachmentPaths } from "../domain/attachment/attachment.js";
+import { attachmentKindOf, mediaTypeOf, renderAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
 import { Brand, cellWidth, clipText, colorProps, useViewport, wrapText, } from "./chrome.js";
 import { CommandMenu } from "./command-menu.js";
@@ -42,6 +42,29 @@ const APPROVAL_PURPOSES = {
     web_fetch: "获取网页内容",
     web_search: "搜索网络",
 };
+function stripQuotes(value) {
+    if (value.length >= 2) {
+        const first = value[0];
+        const last = value[value.length - 1];
+        if ((first === '"' && last === '"') || (first === "'" && last === "'"))
+            return value.slice(1, -1);
+    }
+    return value;
+}
+function fallbackAttachment(requested) {
+    const name = requested.split(/[\\/]/u).at(-1) || requested;
+    const mediaType = mediaTypeOf(name);
+    return {
+        id: requested,
+        name,
+        path: requested,
+        mediaType,
+        bytes: 0,
+        kind: attachmentKindOf(name, mediaType),
+        source: "user",
+        ownership: "original",
+    };
+}
 export function App(props) {
     const { view } = props;
     const [editor, setEditor] = useState({ value: "", cursor: 0 });
@@ -144,15 +167,24 @@ export function App(props) {
             return next;
         });
     }
+    async function attachPath(requested) {
+        const result = props.onAttachPath === undefined
+            ? { ok: true, attachment: fallbackAttachment(requested) }
+            : await props.onAttachPath(requested);
+        if (!result.ok) {
+            setImageNotice(result.message);
+            return;
+        }
+        setAttachedFiles((current) => [...current, result.attachment]);
+        setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`);
+    }
     function submit(text) {
         const trimmed = text.trim();
         const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
         if (attach !== null) {
-            const requested = attach[1]?.trim() ?? "";
-            if (requested.length > 0) {
-                setAttachedFiles((current) => [...current, requested]);
-                setImageNotice(`attached ${requested}`);
-            }
+            const requested = stripQuotes(attach[1]?.trim() ?? "");
+            if (requested.length > 0)
+                void attachPath(requested);
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
             return;
@@ -166,14 +198,14 @@ export function App(props) {
         }
         const images = pastedImages;
         const files = attachedFiles;
-        const block = renderAttachmentPaths(files);
+        const block = renderAttachmentBlock(files);
         const submitted = block === null ? text : trimmed.length === 0 ? block : `${text}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
         setPastedImages([]);
         setAttachedFiles([]);
         setImageNotice(null);
         setScroll(null);
-        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files)).then((accepted) => {
+        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path))).then((accepted) => {
             if (accepted === false)
                 setEditor((current) => current.value === "" ? { value: text, cursor: characters(text).length } : current);
         });

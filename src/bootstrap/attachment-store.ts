@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
@@ -11,6 +11,7 @@ import type { WebAttachmentService, WebAttachmentUpload } from "../web/protocol.
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
+export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"] as const;
 
 export class AttachmentError extends Error {
   readonly code:
@@ -20,7 +21,9 @@ export class AttachmentError extends Error {
     | "outside_workspace"
     | "not_found"
     | "not_a_file"
-    | "symbolic_link";
+    | "symbolic_link"
+    | "unsafe_storage"
+    | "not_managed";
 
   constructor(code: AttachmentError["code"], message: string) {
     super(message);
@@ -29,8 +32,6 @@ export class AttachmentError extends Error {
 }
 
 export function createAttachmentStore(options: { workspaceRoot: string }): WebAttachmentService {
-  const root = path.join(options.workspaceRoot, ".lycwl", "attachments");
-
   return {
     async upload(request: WebAttachmentUpload, sessionId: string): Promise<Attachment> {
       const bytes = decodeBase64(request.base64);
@@ -41,8 +42,7 @@ export function createAttachmentStore(options: { workspaceRoot: string }): WebAt
 
       const name = safeName(request.name);
       const mediaType = mediaTypeOf(name, request.mediaType);
-      const directory = path.join(root, safeSession(sessionId));
-      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
       const target = path.join(directory, `${randomUUID()}-${name}`);
       await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
       return {
@@ -52,10 +52,14 @@ export function createAttachmentStore(options: { workspaceRoot: string }): WebAt
         mediaType,
         bytes: bytes.byteLength,
         kind: attachmentKindOf(name, mediaType),
+        source: "upload",
+        sessionId,
+        createdAt: new Date().toISOString(),
+        ownership: "managed",
       };
     },
 
-    async fromPath(requestedPath: string, _sessionId: string): Promise<Attachment> {
+    async fromPath(requestedPath: string, sessionId: string): Promise<Attachment> {
       const resolved = resolveWorkspacePath(options.workspaceRoot, requestedPath);
       if (!resolved.ok) throw new AttachmentError("invalid_path", "attachment path is invalid");
       if (!resolved.value.withinWorkspace)
@@ -91,9 +95,62 @@ export function createAttachmentStore(options: { workspaceRoot: string }): WebAt
         mediaType,
         bytes: info.size,
         kind: attachmentKindOf(name, mediaType),
+        source: "user",
+        sessionId,
+        createdAt: new Date().toISOString(),
+        ownership: "original",
       };
     },
   };
+}
+
+/** Remove one system-managed copy. User-owned paths are never deleted. */
+export async function removeManagedAttachment(
+  workspaceRoot: string,
+  attachmentPath: string,
+): Promise<void> {
+  const workspaceReal = await realpath(workspaceRoot);
+  const managedRoot = await realpath(
+    path.join(workspaceRoot, ...ATTACHMENT_STORAGE_DIRECTORY),
+  ).catch(() => null);
+  if (managedRoot === null) return;
+  const targetReal = await realpath(attachmentPath).catch(() => null);
+  if (targetReal === null) return;
+  if (!isWithin(managedRoot, targetReal) || !isWithin(workspaceReal, targetReal))
+    throw new AttachmentError("not_managed", "attachment is not a managed copy");
+  const info = await lstat(targetReal);
+  if (info.isSymbolicLink() || !info.isFile())
+    throw new AttachmentError("not_managed", "attachment is not a managed file");
+  await rm(targetReal);
+}
+
+async function ensureSessionDirectory(workspaceRoot: string, sessionId: string): Promise<string> {
+  const workspaceReal = await realpath(workspaceRoot);
+  let current = workspaceReal;
+  for (const segment of [...ATTACHMENT_STORAGE_DIRECTORY, safeSession(sessionId)]) {
+    current = path.join(current, segment);
+    let info: Awaited<ReturnType<typeof lstat>>;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? error.code : null;
+      if (code !== "ENOENT")
+        throw new AttachmentError("unsafe_storage", "attachment directory could not be inspected");
+      await mkdir(current, { mode: 0o700 });
+      info = await lstat(current);
+    }
+    if (info.isSymbolicLink() || !info.isDirectory())
+      throw new AttachmentError("unsafe_storage", "attachment directory must be a real directory");
+    const resolved = await realpath(current);
+    if (!isWithin(workspaceReal, resolved))
+      throw new AttachmentError("unsafe_storage", "attachment directory escapes the workspace");
+  }
+  return current;
+}
+
+function isWithin(root: string, target: string): boolean {
+  return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
 function decodeBase64(value: string): Buffer | null {
