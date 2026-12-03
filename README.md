@@ -93,9 +93,10 @@ Both front ends accept local files as task attachments:
 Attachments are sent as local paths, not as file contents. The model reads them
 on demand with `read_file`, `read_pdf`, or `shell`. Images use the existing
 inline image path when the Provider accepts image content. PDFs are sent as a
-native document block when the selected protocol and known model capability
-support it; otherwise the model reads them with `read_pdf`, which uses
-`pdftotext` and fails closed when the tool is unavailable.
+native document block when the selected protocol supports it and the models.dev
+catalog declares PDF input for that exact model; unknown models use the path
+plus `read_pdf`. The catalog is cached under the state directory for offline
+use and refreshed on startup when no cache exists.
 
 ## Browser interface
 

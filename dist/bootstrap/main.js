@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { loadModelsDevCatalog } from "../adapters/network/models-dev-catalog.js";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.js";
 import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-list.js";
 import { createConfigStore } from "../adapters/windows/config-store.js";
@@ -106,6 +107,9 @@ if (args.includes("--setup")) {
     process.stdout.write(`${(await describeConfiguration(await configStore.load())).join("\n")}\n`);
     process.exit(0);
 }
+const capabilityCatalog = await loadModelsDevCatalog({
+    cacheFile: path.join(dataDirectory, "models-dev.json"),
+});
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
     process.stderr.write("note: --write and --shell are ignored; writes and shell are enabled by default. Use --read-only to opt out.\n");
 }
@@ -424,7 +428,7 @@ async function startSession() {
                     const attachment = await store.fromPath(requested, sessionId);
                     if (attachment.kind !== "pdf" ||
                         attachment.bytes > 8 * 1024 * 1024 ||
-                        !supportsNativeInput(chosen.config.protocol, chosen.config.model, "pdf"))
+                        !supportsNativeInput(chosen.config.protocol, chosen.config.model, "pdf", capabilityCatalog))
                         continue;
                     documents.push({
                         name: attachment.name,
@@ -465,6 +469,7 @@ async function startWebSession() {
         workspaceRoot: process.cwd(),
         configDirectory: directories.config,
         dataDirectory,
+        capabilityCatalog,
         permissionMode,
         enableSkills: args.includes("--skills"),
         sessionId,

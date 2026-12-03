@@ -15,7 +15,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import { renderAttachmentBlock } from "../domain/attachment/attachment.ts";
-import { supportsNativeInput } from "../domain/attachment/capabilities.ts";
+import { type CapabilityCatalog, supportsNativeInput } from "../domain/attachment/capabilities.ts";
 import { isContextWindow } from "../domain/config/model-context.ts";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.ts";
 import type { ProviderDocument } from "../ports/model-provider.ts";
@@ -65,6 +65,8 @@ export type WebServerOptions = Readonly<{
   configuration?: WebConfigurationService;
   /** Uploaded or path-referenced files attached to a message. */
   attachments?: WebAttachmentService;
+  /** Exact model-id input modalities from models.dev, when available. */
+  capabilities?: CapabilityCatalog;
   log?: (message: string) => void;
 }>;
 
@@ -514,11 +516,17 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     const configuration =
       options.configuration === undefined ? null : await options.configuration.read();
     if (
+      options.capabilities !== undefined &&
       configuration?.configured === true &&
       configuration.protocol !== null &&
       configuration.model !== null &&
       (images.images?.length ?? 0) > 0 &&
-      !supportsNativeInput(configuration.protocol, configuration.model, "image")
+      !supportsNativeInput(
+        configuration.protocol,
+        configuration.model,
+        "image",
+        options.capabilities,
+      )
     ) {
       sendFailure(
         response,
@@ -560,7 +568,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           if (
             attachment.kind !== "pdf" ||
             attachment.bytes > 8 * 1024 * 1024 ||
-            !supportsNativeInput(configuration.protocol, configuration.model, "pdf")
+            !supportsNativeInput(
+              configuration.protocol,
+              configuration.model,
+              "pdf",
+              options.capabilities ?? new Map(),
+            )
           )
             continue;
           try {

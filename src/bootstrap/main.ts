@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { loadModelsDevCatalog } from "../adapters/network/models-dev-catalog.ts";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.ts";
 import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-list.ts";
 import { createConfigStore } from "../adapters/windows/config-store.ts";
@@ -117,6 +118,10 @@ if (args.includes("--setup")) {
   process.stdout.write(`${(await describeConfiguration(await configStore.load())).join("\n")}\n`);
   process.exit(0);
 }
+
+const capabilityCatalog = await loadModelsDevCatalog({
+  cacheFile: path.join(dataDirectory, "models-dev.json"),
+});
 
 if (permissionMode === "full" && (args.includes("--write") || args.includes("--shell"))) {
   process.stderr.write(
@@ -452,7 +457,12 @@ async function startSession(): Promise<void> {
             if (
               attachment.kind !== "pdf" ||
               attachment.bytes > 8 * 1024 * 1024 ||
-              !supportsNativeInput(chosen.config.protocol, chosen.config.model, "pdf")
+              !supportsNativeInput(
+                chosen.config.protocol,
+                chosen.config.model,
+                "pdf",
+                capabilityCatalog,
+              )
             )
               continue;
             documents.push({
@@ -496,6 +506,7 @@ async function startWebSession(): Promise<void> {
     workspaceRoot: process.cwd(),
     configDirectory: directories.config,
     dataDirectory,
+    capabilityCatalog,
     permissionMode,
     enableSkills: args.includes("--skills"),
     sessionId,

@@ -444,11 +444,12 @@ export async function startWebServer(options) {
             return;
         }
         const configuration = options.configuration === undefined ? null : await options.configuration.read();
-        if (configuration?.configured === true &&
+        if (options.capabilities !== undefined &&
+            configuration?.configured === true &&
             configuration.protocol !== null &&
             configuration.model !== null &&
             (images.images?.length ?? 0) > 0 &&
-            !supportsNativeInput(configuration.protocol, configuration.model, "image")) {
+            !supportsNativeInput(configuration.protocol, configuration.model, "image", options.capabilities)) {
             sendFailure(response, 400, "bad_request", "当前模型未声明图片输入能力；请移除图片或切换支持视觉的模型");
             return;
         }
@@ -479,7 +480,7 @@ export async function startWebServer(options) {
                 for (const attachment of resolved) {
                     if (attachment.kind !== "pdf" ||
                         attachment.bytes > 8 * 1024 * 1024 ||
-                        !supportsNativeInput(configuration.protocol, configuration.model, "pdf"))
+                        !supportsNativeInput(configuration.protocol, configuration.model, "pdf", options.capabilities ?? new Map()))
                         continue;
                     try {
                         documents.push({

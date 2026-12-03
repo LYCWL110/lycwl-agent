@@ -4,35 +4,22 @@ const PROTOCOL_MODALITIES = {
     openai_responses: ["text", "image", "pdf"],
 };
 /**
- * A small static table for model families whose native input is known.
+ * Resolve one attachment kind without guessing from the model name.
  *
- * This is deliberately conservative: a model not listed here accepts text only,
- * so an attachment falls back to a local path plus read_file/read_pdf instead of
- * being sent as a content block the endpoint may reject.
+ * The provider protocol is the adapter boundary; the catalog is the model
+ * declaration. A missing catalog entry is unknown, not unsupported, so callers
+ * can use a path reference and still let the user configure an override later.
  */
-function staticModelModalities(model) {
-    const name = model.toLowerCase();
-    if (name.startsWith("claude-"))
-        return ["text", "image", "pdf"];
-    if (name.includes("deepseek-v4.1-flash"))
-        return ["text", "image"];
-    if (name.startsWith("gemini-"))
-        return ["text", "image", "pdf"];
-    if (name.startsWith("gpt-4o") || name.startsWith("gpt-4.1"))
-        return ["text", "image"];
-    if (name.startsWith("gpt-5") || name.startsWith("o3") || name.startsWith("o4"))
-        return ["text", "image", "pdf"];
-    return null;
-}
-export function modelInputModalities(protocol, model) {
-    const protocolModalities = PROTOCOL_MODALITIES[protocol];
-    const declared = staticModelModalities(model);
-    if (declared === null)
-        return ["text"];
-    return protocolModalities.filter((modality) => declared.includes(modality));
-}
-export function supportsNativeInput(protocol, model, kind) {
+export function resolveInputCapability(protocol, model, kind, catalog) {
     if (kind === "text" || kind === "binary")
-        return false;
-    return modelInputModalities(protocol, model).includes(kind);
+        return "unsupported";
+    if (!PROTOCOL_MODALITIES[protocol].includes(kind))
+        return "unsupported";
+    const declared = catalog.get(model);
+    if (declared === undefined)
+        return "unknown";
+    return declared.has(kind) ? "supported" : "unsupported";
+}
+export function supportsNativeInput(protocol, model, kind, catalog = new Map()) {
+    return resolveInputCapability(protocol, model, kind, catalog) === "supported";
 }

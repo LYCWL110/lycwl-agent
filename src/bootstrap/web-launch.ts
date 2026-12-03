@@ -4,6 +4,7 @@ import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-l
 import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
+import type { CapabilityCatalog } from "../domain/attachment/capabilities.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readProviderConfig, validateProviderConfig } from "../domain/config/provider-config.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
@@ -40,6 +41,7 @@ export type WebLaunchOptions = Readonly<{
   workspaceRoot: string;
   configDirectory: string;
   dataDirectory: string;
+  capabilityCatalog: CapabilityCatalog;
   permissionMode: PermissionMode;
   enableSkills: boolean;
   /** Initial Session; the browser can open others through the sidebar. */
@@ -230,6 +232,7 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     assets: bundledAssetSource(),
     listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
     attachments: attachmentStore,
+    capabilities: options.capabilityCatalog,
     ...(options.onQuit === undefined ? {} : { onQuit: options.onQuit }),
     configuration: {
       read: async (): Promise<WebConfiguration> => {

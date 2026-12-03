@@ -42,10 +42,12 @@ Attachments no longer inflate context until the model asks for them, and a PDF c
 be read page by page. The model must make a second tool call to see content, which
 is the intended tradeoff.
 
-Native PDF input is capability-gated: Anthropic Messages and OpenAI Responses
-models in the local static table receive a `document` or `input_file` block when
-the PDF is at most 8 MiB; every other model gets the path and `read_pdf`.
-Model capability is intentionally conservative: unknown models are text-only,
+Native PDF input is capability-gated: the protocol must support PDF and the
+exact model id must declare `application/pdf` in its models.dev input modalities.
+Such models receive a `document` or `input_file` block when the PDF is at most
+8 MiB; every other model gets the path and `read_pdf`. The models.dev catalogue
+is cached under the state directory so offline launches keep their capability
+knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
