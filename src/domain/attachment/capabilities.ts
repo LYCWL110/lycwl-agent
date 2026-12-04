@@ -47,7 +47,7 @@ export function resolveInputCapability(
   providerModels?: CapabilityCatalog,
   override?: ProviderInputOverride,
 ): CapabilityState {
-  if (kind === "text" || kind === "binary") return "unsupported";
+  if (kind === "text" || kind === "binary" || kind === "folder") return "unsupported";
   if (!PROTOCOL_MODALITIES[protocol].includes(kind)) return "unsupported";
   if (override === "supported") return "supported";
   if (override === "unsupported") return "unsupported";

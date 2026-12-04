@@ -14,6 +14,7 @@ import { readProviderConfig } from "../domain/config/provider-config.js";
 import { filterChildEnvironment } from "../domain/process/shell.js";
 import { sessionLabel } from "../domain/session/session-catalog.js";
 import { attachmentAvailabilityWarnings, attachmentsFromEvents, checkAttachmentAvailability, } from "../services/attachments/attachment-availability.js";
+import { prepareLongMessage } from "../services/attachments/long-message.js";
 import { prepareAttachmentMedia } from "../services/attachments/prepare-media.js";
 import { createTuiController } from "../tui/controller.js";
 import { startTui } from "../tui/main.js";
@@ -496,6 +497,13 @@ async function startSession() {
         discardAttachments: (refs) => attachmentStore.discardDrafts(attachmentSessionId, refs),
         reserveAttachmentSubmission: attachmentStore.reserveSubmission,
         prepareAttachments: (attachments) => prepareAttachmentMedia(attachments, deliveryPolicy(), attachmentStore.readBytes),
+        prepareMessage: async (text) => {
+            const prepared = await prepareLongMessage(text, (request, session) => attachmentStore.upload(request, session), attachmentSessionId);
+            return {
+                text: prepared.text,
+                ...(prepared.attachment === undefined ? {} : { attachments: [prepared.attachment] }),
+            };
+        },
         modeLabel: permissionMode,
         onConfigRequest: openConfig,
         sessionId,

@@ -32,6 +32,10 @@ export type StartTuiOptions = Readonly<{
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
   >;
+  /** Split very large messages into a text attachment before submission. */
+  prepareMessage?: (
+    text: string,
+  ) => Promise<Readonly<{ text: string; attachments?: readonly Attachment[] }>>;
   /** Resolve attached paths into native media when the model accepts them. */
   prepareAttachments?: (attachments: readonly Attachment[]) => Promise<
     Readonly<{
@@ -143,22 +147,25 @@ export function startTui(
         void controller.deleteSession(sessionId).then(refresh);
       },
       onSubmit: async (text, images, _paths, attachments) => {
+        const prepared =
+          options.prepareMessage === undefined ? { text } : await options.prepareMessage(text);
+        const submittedAttachments = [...(attachments ?? []), ...(prepared.attachments ?? [])];
         const finish =
-          attachments === undefined
+          submittedAttachments.length === 0
             ? undefined
-            : options.reserveAttachmentSubmission?.(attachments);
+            : options.reserveAttachmentSubmission?.(submittedAttachments);
         if (finish === null) return false;
         let started = false;
         try {
           const media =
-            attachments === undefined || options.prepareAttachments === undefined
+            submittedAttachments.length === 0 || options.prepareAttachments === undefined
               ? undefined
-              : await options.prepareAttachments(attachments);
+              : await options.prepareAttachments(submittedAttachments);
           const accepted = await controller.submit(
-            text,
+            prepared.text,
             media === undefined ? images : media.images.length === 0 ? undefined : media.images,
             media?.documents.length ? media.documents : undefined,
-            attachments,
+            submittedAttachments.length === 0 ? undefined : submittedAttachments,
             finish === undefined
               ? undefined
               : () => {

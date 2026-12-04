@@ -93,17 +93,19 @@ export function startTui(controller, options = {}) {
             void controller.deleteSession(sessionId).then(refresh);
         },
         onSubmit: async (text, images, _paths, attachments) => {
-            const finish = attachments === undefined
+            const prepared = options.prepareMessage === undefined ? { text } : await options.prepareMessage(text);
+            const submittedAttachments = [...(attachments ?? []), ...(prepared.attachments ?? [])];
+            const finish = submittedAttachments.length === 0
                 ? undefined
-                : options.reserveAttachmentSubmission?.(attachments);
+                : options.reserveAttachmentSubmission?.(submittedAttachments);
             if (finish === null)
                 return false;
             let started = false;
             try {
-                const media = attachments === undefined || options.prepareAttachments === undefined
+                const media = submittedAttachments.length === 0 || options.prepareAttachments === undefined
                     ? undefined
-                    : await options.prepareAttachments(attachments);
-                const accepted = await controller.submit(text, media === undefined ? images : media.images.length === 0 ? undefined : media.images, media?.documents.length ? media.documents : undefined, attachments, finish === undefined
+                    : await options.prepareAttachments(submittedAttachments);
+                const accepted = await controller.submit(prepared.text, media === undefined ? images : media.images.length === 0 ? undefined : media.images, media?.documents.length ? media.documents : undefined, submittedAttachments.length === 0 ? undefined : submittedAttachments, finish === undefined
                     ? undefined
                     : () => {
                         started = true;

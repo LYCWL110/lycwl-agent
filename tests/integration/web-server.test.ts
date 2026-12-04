@@ -121,6 +121,7 @@ type FixtureOptions = Readonly<{
   configuration?: WebConfigurationService;
   attachments?: WebAttachmentService;
   capabilities?: CapabilityCatalog;
+  workspaceRoot?: string;
   onSwitch?: (
     sessionId: string | null,
   ) => ReturnType<typeof createFakeRuntime> | Promise<ReturnType<typeof createFakeRuntime>>;
@@ -157,6 +158,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<TestFixture> 
     ...(options.configuration === undefined ? {} : { configuration: options.configuration }),
     ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
     ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
+    ...(options.workspaceRoot === undefined ? {} : { workspaceRoot: options.workspaceRoot }),
     onQuit: () => {
       quitCount += 1;
     },
@@ -826,6 +828,50 @@ describe("web server: configuration and model discovery", () => {
     );
   });
 
+  it("accepts a resumable chunked upload through open, write and close", async () => {
+    const chunks: string[] = [];
+    await withFixture(
+      async ({ baseUrl }) => {
+        const opened = await request(baseUrl, "POST", "/api/attachments/chunk/open", {
+          payload: { name: "big.txt", mediaType: "text/plain", size: 10 },
+        });
+        const openBody = expectOk(opened, "open upload");
+        assert.equal(openBody["uploadId"], "upload-1");
+
+        const written = await request(baseUrl, "POST", "/api/attachments/chunk/write", {
+          rawBody: "0123456789",
+          headers: { "x-upload-id": "upload-1", "x-upload-offset": "0" },
+        });
+        const writeBody = expectOk(written, "write chunk");
+        assert.equal(writeBody["received"], 10);
+        assert.deepEqual(chunks, ["0123456789"]);
+
+        const closed = await request(baseUrl, "POST", "/api/attachments/chunk/close", {
+          payload: { uploadId: "upload-1" },
+        });
+        const closeBody = expectOk(closed, "close upload");
+        assert.equal(asRecord(closeBody["attachment"], "attachment")["name"], "big.txt");
+      },
+      {
+        attachments: fakeAttachments({
+          openUpload: async () => ({ uploadId: "upload-1", received: 0 }),
+          writeUpload: async (_uploadId, _offset, data) => {
+            chunks.push(Buffer.from(data).toString("utf8"));
+            return { received: data.byteLength };
+          },
+          closeUpload: async () => ({
+            id: "attachment-1",
+            name: "big.txt",
+            path: "/workspace/big.txt",
+            mediaType: "text/plain",
+            bytes: 10,
+            kind: "text",
+          }),
+        }),
+      },
+    );
+  });
+
   it("streams a raw attachment when the service supports it", async () => {
     let received = "";
     await withFixture(
@@ -1012,6 +1058,44 @@ describe("web server: configuration and model discovery", () => {
     } finally {
       await rm(base, { recursive: true, force: true });
     }
+  });
+
+  it("lists workspace files for the @ picker and hides ignored directories", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-files-"));
+    try {
+      await mkdir(path.join(root, "src"), { recursive: true });
+      await mkdir(path.join(root, ".git"), { recursive: true });
+      await writeFile(path.join(root, "src", "report.txt"), "report", "utf8");
+      await writeFile(path.join(root, "src", "other.md"), "other", "utf8");
+      await writeFile(path.join(root, ".git", "secret.txt"), "secret", "utf8");
+      await withFixture(
+        async ({ baseUrl }) => {
+          const result = await request(baseUrl, "GET", "/api/files?query=report");
+          const body = expectOk(result, "file discovery");
+          assert.deepEqual(body["files"], ["src/report.txt"]);
+          const all = await request(baseUrl, "GET", "/api/files");
+          const allBody = expectOk(all, "all files");
+          assert.equal((allBody["files"] as readonly string[]).includes(".git/secret.txt"), false);
+        },
+        { workspaceRoot: root },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stores a message over one MiB as a text attachment", async () => {
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const result = await request(baseUrl, "POST", "/api/message", {
+          payload: { text: "x".repeat(1024 * 1024 + 1) },
+        });
+        assert.equal(result.status, 202);
+        const submitted = controller.calls.submit[0];
+        assert.match(submitted?.text ?? "", /message saved as a text attachment/u);
+      },
+      { attachments: fakeAttachments() },
+    );
   });
 
   it("rejects more than ten attachments", async () => {

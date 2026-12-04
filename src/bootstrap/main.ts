@@ -22,6 +22,7 @@ import {
   attachmentsFromEvents,
   checkAttachmentAvailability,
 } from "../services/attachments/attachment-availability.ts";
+import { prepareLongMessage } from "../services/attachments/long-message.ts";
 import { prepareAttachmentMedia } from "../services/attachments/prepare-media.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
@@ -544,6 +545,17 @@ async function startSession(): Promise<void> {
       reserveAttachmentSubmission: attachmentStore.reserveSubmission,
       prepareAttachments: (attachments) =>
         prepareAttachmentMedia(attachments, deliveryPolicy(), attachmentStore.readBytes),
+      prepareMessage: async (text) => {
+        const prepared = await prepareLongMessage(
+          text,
+          (request, session) => attachmentStore.upload(request, session),
+          attachmentSessionId,
+        );
+        return {
+          text: prepared.text,
+          ...(prepared.attachment === undefined ? {} : { attachments: [prepared.attachment] }),
+        };
+      },
       modeLabel: permissionMode,
       onConfigRequest: openConfig,
       sessionId,

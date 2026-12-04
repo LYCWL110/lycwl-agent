@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { MAX_PATH_ATTACHMENT_BYTES } from "../../domain/attachment/limits.js";
 import { CheckedFileError, openCheckedFile } from "../files/checked-file.js";
 export function attachmentsFromEvents(events) {
@@ -23,6 +24,15 @@ export async function checkAttachmentAvailability(workspaceRoot, attachments) {
     const unsafe = [];
     for (const attachment of attachments) {
         try {
+            if (attachment.kind === "folder") {
+                const info = await lstat(attachment.path);
+                if (info.isSymbolicLink() || !info.isDirectory()) {
+                    unsafe.push(attachment);
+                    continue;
+                }
+                available.push(attachment);
+                continue;
+            }
             const { handle, info } = await openCheckedFile(workspaceRoot, attachment.path, MAX_PATH_ATTACHMENT_BYTES);
             await handle.close();
             if ((attachment.bytes > 0 && Number(info.size) !== attachment.bytes) ||

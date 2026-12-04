@@ -1,30 +1,22 @@
-/**
- * Loopback HTTP + SSE server for the browser client.
- *
- * It presents the same Runtime the terminal drives: every command goes through the
- * `TuiController`, and every snapshot is a projection of its state. The browser has
- * no authority of its own, so nothing here executes a tool, decides a permission,
- * or invents transcript text.
- *
- * Security is part of the contract, not an assumption: the socket binds loopback
- * only, the `Host` header must name this server's own port (DNS rebinding),
- * state-changing requests must not carry a foreign `Origin` (cross-site POST), and
- * the JSON body is bounded because images travel base64 inline.
- */
+import { readdir } from "node:fs/promises";
 import { createServer } from "node:http";
+import path from "node:path";
 import { isNativeImageType, renderAttachmentBlock } from "../domain/attachment/attachment.js";
 import { supportsNativeInput, } from "../domain/attachment/capabilities.js";
 import { getAttachmentDeliveryPolicy, planAttachmentDelivery, resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
 import { isContextWindow } from "../domain/config/model-context.js";
 import { INPUT_OVERRIDES, REASONING_EFFORTS } from "../domain/config/provider-config.js";
+import { prepareLongMessage } from "../services/attachments/long-message.js";
 import { prepareAttachmentMedia } from "../services/attachments/prepare-media.js";
+import { classifySensitiveRead } from "../services/permission/workspace-path.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
 import { WebSessionError } from "./session-host.js";
 import { toWebState } from "./state.js";
 /** Images travel base64 inline, so the whole body has to fit in one bounded read. */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
+const MAX_UPLOAD_CHUNK_BYTES = 512 * 1024;
 /** Snapshot sampling cadence: ~8 Hz keeps streaming text legible without flooding. */
 const DEFAULT_TICK_MS = 125;
 const PING_INTERVAL_MS = 15 * 1000;
@@ -87,6 +79,7 @@ export async function startWebServer(options) {
         ["/api/events", handleEvents],
         ["/api/config", handleReadConfig],
         ["/api/attachments/content", handleAttachmentContent],
+        ["/api/files", handleFiles],
     ]);
     const postRoutes = new Map([
         ["/api/message", handleMessage],
@@ -104,6 +97,10 @@ export async function startWebServer(options) {
         ["/api/attachments", handleAttachmentUpload],
         ["/api/attachments/raw", handleAttachmentRawUpload],
         ["/api/attachments/path", handleAttachmentPath],
+        ["/api/attachments/chunk/open", handleUploadChunkOpen],
+        ["/api/attachments/chunk/write", handleUploadChunkWrite],
+        ["/api/attachments/chunk/close", handleUploadChunkClose],
+        ["/api/attachments/chunk/cancel", handleUploadChunkCancel],
         ["/api/attachments/delivery", handleAttachmentDelivery],
         ["/api/attachments/discard", handleAttachmentDiscard],
     ]);
@@ -116,6 +113,10 @@ export async function startWebServer(options) {
         "/api/cancel",
         "/api/session/rename",
         "/api/session/delete",
+        "/api/attachments/chunk/open",
+        "/api/attachments/chunk/write",
+        "/api/attachments/chunk/close",
+        "/api/attachments/chunk/cancel",
         "/api/attachments/delivery",
         "/api/attachments/discard",
     ]);
@@ -318,6 +319,21 @@ export async function startWebServer(options) {
             message: modelFailureMessage(result.code),
         });
     }
+    async function handleFiles(request, response) {
+        if (options.workspaceRoot === undefined) {
+            sendFailure(response, 501, "unsupported", "file discovery is unavailable");
+            return;
+        }
+        const url = new URL(request.url ?? "/", "http://localhost");
+        const query = (url.searchParams.get("query") ?? "").trim().toLowerCase();
+        try {
+            const files = await listWorkspaceFiles(options.workspaceRoot, query);
+            sendJson(response, 200, { ok: true, files });
+        }
+        catch {
+            sendFailure(response, 500, "internal", "workspace files could not be listed");
+        }
+    }
     async function handleAttachmentContent(request, response) {
         if (options.attachments === undefined) {
             sendFailure(response, 501, "unsupported", "attachments are unavailable");
@@ -486,6 +502,108 @@ export async function startWebServer(options) {
             sendAttachmentFailure(response, error);
         }
     }
+    async function handleUploadChunkOpen(request, response) {
+        const service = options.attachments;
+        if (service?.openUpload === undefined) {
+            sendFailure(response, 501, "unsupported", "chunked uploads are unavailable");
+            return;
+        }
+        const body = await readJsonBody(request);
+        if (!body.ok)
+            return sendFailure(response, body.status, body.code, body.message);
+        const record = asRecord(body.value);
+        const sessionId = options.host.current().sessionId;
+        if (record?.["sessionId"] !== undefined && record["sessionId"] !== sessionId) {
+            sendFailure(response, 409, "conflict", "the draft belongs to a different session");
+            return;
+        }
+        const name = record?.["name"];
+        const mediaType = record?.["mediaType"];
+        const size = record?.["size"];
+        if (typeof name !== "string" || name.length === 0)
+            return sendFailure(response, 400, "bad_request", "name is required");
+        if (typeof mediaType !== "string")
+            return sendFailure(response, 400, "bad_request", "mediaType is required");
+        if (typeof size !== "number")
+            return sendFailure(response, 400, "bad_request", "size is required");
+        try {
+            const opened = await service.openUpload({ name, mediaType, size }, sessionId);
+            sendJson(response, 200, { ok: true, ...opened });
+        }
+        catch (error) {
+            sendAttachmentFailure(response, error);
+        }
+    }
+    async function handleUploadChunkWrite(request, response) {
+        const service = options.attachments;
+        if (service?.writeUpload === undefined) {
+            sendFailure(response, 501, "unsupported", "chunked uploads are unavailable");
+            return;
+        }
+        const uploadId = request.headers["x-upload-id"];
+        const rawOffset = request.headers["x-upload-offset"];
+        if (typeof uploadId !== "string" || uploadId.length === 0)
+            return sendFailure(response, 400, "bad_request", "x-upload-id is required");
+        const offset = typeof rawOffset === "string" ? Number(rawOffset) : Number.NaN;
+        if (!Number.isSafeInteger(offset) || offset < 0)
+            return sendFailure(response, 400, "bad_request", "x-upload-offset is invalid");
+        const body = await readBodyBytes(request, MAX_UPLOAD_CHUNK_BYTES);
+        if (body.kind === "aborted")
+            return sendFailure(response, 400, "bad_request", "upload chunk could not be read");
+        if (body.kind === "too_large")
+            return sendFailure(response, 413, "bad_request", "upload chunk is too large");
+        if (body.buffer.length === 0)
+            return sendFailure(response, 400, "bad_request", "upload chunk is empty");
+        try {
+            const written = await service.writeUpload(uploadId, offset, body.buffer, options.host.current().sessionId);
+            sendJson(response, 200, { ok: true, ...written });
+        }
+        catch (error) {
+            sendAttachmentFailure(response, error);
+        }
+    }
+    async function handleUploadChunkClose(request, response) {
+        const service = options.attachments;
+        if (service?.closeUpload === undefined) {
+            sendFailure(response, 501, "unsupported", "chunked uploads are unavailable");
+            return;
+        }
+        const body = await readJsonBody(request);
+        if (!body.ok)
+            return sendFailure(response, body.status, body.code, body.message);
+        const record = asRecord(body.value);
+        const sessionId = options.host.current().sessionId;
+        if (record?.["sessionId"] !== undefined && record["sessionId"] !== sessionId) {
+            sendFailure(response, 409, "conflict", "the draft belongs to a different session");
+            return;
+        }
+        const uploadId = record?.["uploadId"];
+        if (typeof uploadId !== "string" || uploadId.length === 0)
+            return sendFailure(response, 400, "bad_request", "uploadId is required");
+        try {
+            const attachment = await service.closeUpload(uploadId, sessionId);
+            await sendAttached(response, attachment);
+        }
+        catch (error) {
+            sendAttachmentFailure(response, error);
+        }
+    }
+    async function handleUploadChunkCancel(request, response) {
+        const service = options.attachments;
+        if (service?.cancelUpload === undefined) {
+            sendFailure(response, 501, "unsupported", "chunked uploads are unavailable");
+            return;
+        }
+        const body = await readJsonBody(request);
+        if (!body.ok)
+            return sendFailure(response, body.status, body.code, body.message);
+        const record = asRecord(body.value);
+        const uploadId = record?.["uploadId"];
+        if (typeof uploadId !== "string" || uploadId.length === 0)
+            return sendFailure(response, 400, "bad_request", "uploadId is required");
+        await service.cancelUpload(uploadId, options.host.current().sessionId);
+        sendJson(response, 200, { ok: true });
+    }
     async function handleAttachmentDelivery(request, response) {
         const service = options.attachments;
         const session = options.host.current();
@@ -643,6 +761,19 @@ export async function startWebServer(options) {
         const { protocol, model, catalog, providerModels } = policy;
         let finalText = text;
         const resolved = [];
+        const attachmentService = options.attachments;
+        if (attachmentService !== undefined) {
+            try {
+                const prepared = await prepareLongMessage(text, (request, sessionId) => attachmentService.upload(request, sessionId), session.sessionId);
+                finalText = prepared.text;
+                if (prepared.attachment !== undefined)
+                    resolved.push(prepared.attachment);
+            }
+            catch {
+                sendFailure(response, 400, "bad_request", "long message could not be stored");
+                return;
+            }
+        }
         if (attachmentRefs.paths.length > 0) {
             if (options.attachments === undefined) {
                 sendFailure(response, 501, "unsupported", "attachments are unavailable");
@@ -658,14 +789,14 @@ export async function startWebServer(options) {
                 sendFailure(response, 400, "bad_request", message);
                 return;
             }
-            if (resolved.length > MAX_ATTACHMENTS) {
-                sendFailure(response, 400, "bad_request", `at most ${MAX_ATTACHMENTS} attachments`);
-                return;
-            }
-            const block = renderAttachmentBlock(resolved);
-            finalText =
-                block === null ? text : text.trim().length === 0 ? block : `${text.trim()}\n\n${block}`;
         }
+        if (resolved.length > MAX_ATTACHMENTS) {
+            sendFailure(response, 400, "bad_request", `at most ${MAX_ATTACHMENTS} attachments`);
+            return;
+        }
+        const block = renderAttachmentBlock(resolved);
+        if (block !== null)
+            finalText = finalText.trim().length === 0 ? block : `${finalText.trim()}\n\n${block}`;
         let inlineImages = images.images;
         if (resolved.some((attachment) => attachment.kind === "image")) {
             // Older composer builds also supplied inline copies of their path attachments.
@@ -968,7 +1099,7 @@ async function readJsonBody(request) {
         };
     }
 }
-function readBodyBytes(request) {
+function readBodyBytes(request, maxBytes = MAX_JSON_BODY_BYTES) {
     return new Promise((resolve) => {
         const chunks = [];
         let total = 0;
@@ -984,7 +1115,7 @@ function readBodyBytes(request) {
                 return;
             const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
             total += buffer.length;
-            if (total > MAX_JSON_BODY_BYTES) {
+            if (total > maxBytes) {
                 // Stop buffering but leave the stream flowing so the client can finish
                 // the upload and read the 413 on the same connection.
                 chunks.length = 0;
@@ -997,6 +1128,51 @@ function readBodyBytes(request) {
         request.on("error", () => settle({ kind: "aborted" }));
         request.on("aborted", () => settle({ kind: "aborted" }));
     });
+}
+const FILE_DISCOVERY_SKIP = new Set([".git", ".lycwl", "node_modules", ".hg", ".svn"]);
+const pathSeparator = path.sep;
+async function listWorkspaceFiles(root, query) {
+    const found = [];
+    async function visit(directory, relative, depth) {
+        if (depth > 8 || found.length >= 4000)
+            return;
+        let entries;
+        try {
+            entries = await readdir(directory, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const entry of entries) {
+            if (entry.isSymbolicLink())
+                continue;
+            const absolute = `${directory}${pathSeparator}${entry.name}`;
+            const next = relative.length === 0 ? entry.name : `${relative}${pathSeparator}${entry.name}`;
+            if (entry.isDirectory()) {
+                if (FILE_DISCOVERY_SKIP.has(entry.name))
+                    continue;
+                await visit(absolute, next, depth + 1);
+            }
+            else if (entry.isFile()) {
+                if (classifySensitiveRead({ absolutePath: absolute, isDirectory: false }) !== null)
+                    continue;
+                if (query.length === 0 || next.toLowerCase().includes(query))
+                    found.push(next);
+                if (found.length >= 4000)
+                    return;
+            }
+        }
+    }
+    await visit(root, "", 0);
+    return found
+        .sort((left, right) => {
+        const leftName = left.slice(left.lastIndexOf(pathSeparator) + 1);
+        const rightName = right.slice(right.lastIndexOf(pathSeparator) + 1);
+        const leftStarts = leftName.toLowerCase().startsWith(query) ? 0 : 1;
+        const rightStarts = rightName.toLowerCase().startsWith(query) ? 0 : 1;
+        return leftStarts - rightStarts || left.length - right.length || left.localeCompare(right);
+    })
+        .slice(0, 30);
 }
 function parseImages(value) {
     if (value === undefined)
@@ -1055,10 +1231,12 @@ function sendAttachmentFailure(response, error) {
     const code = typeof error === "object" && error !== null && "code" in error
         ? String(error.code)
         : "invalid_attachment";
+    const received = error?.received;
     sendJson(response, code === "attachment_too_large" ? 413 : 400, {
         ok: false,
         code,
         message: error instanceof Error ? error.message : "attachment is unavailable",
+        ...(typeof received === "number" && Number.isSafeInteger(received) ? { received } : {}),
     });
 }
 function isConfigRequest(value) {

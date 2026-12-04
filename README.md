@@ -90,8 +90,10 @@ Both front ends accept local files as task attachments:
   removes one. `Ctrl+V` reads clipboard files, images and text; files become
   attachments, images are stored as managed copies so a path fallback exists,
   and long pasted text folds to a `[pasted N line(s)]` block that expands on
-  send. Dragging several files at once is supported. If the current model has no
-  native image input, images are not sent inline and the path is used instead.
+  send. Dragging several files or folders at once is supported; folders become
+  path blocks. A message over 1 MiB is stored as a text attachment. If the
+  current model has no native image input, images are not sent inline and the
+  path is used instead.
   Each attachment shows whether the next send will use native input or the path
   fallback; the reason (unknown,
   unsupported, oversized) is included when it falls back. The setup screen's
@@ -103,9 +105,12 @@ Both front ends accept local files as task attachments:
   the workspace; that directory is gitignored. A path outside the workspace is
   refused unless the form's copy option is ticked, which copies it into managed
   storage and leaves the original alone. File chips show the same
-  native/path delivery hint. Up to 10 attachments of 20 MiB each are accepted;
-  Backspace at the start of the input removes the last one. Long pasted text
-  folds to a placeholder block and expands on send. Settings exposes the same
+  native/path delivery hint. Files upload in 512 KiB resumable chunks. Up to 10
+  attachments of 20 MiB each are accepted; images are capped at 5 MiB and
+  8000px, and are scaled to 2000px before sending. Type `@` for a workspace file
+  picker. Backspace at the start of the input removes the last attachment. Long
+  pasted text folds to a placeholder block and expands on send. Settings
+  exposes the same
   `Images` and `PDF input` overrides, and every send rebuilds the policy from
   the current settings. Managed copies are removed when their Session is
   deleted.

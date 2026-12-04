@@ -25,16 +25,20 @@ still store the uploaded bytes and hand the model a real path to that copy.
   retain a path; if the current model lacks image input, only that path is sent.
 - A terminal drop arrives as a paste; one path per line, shell-quoted paths and
   `file:` URIs are attached automatically through the same validator. Several
-  dropped files are handled in one paste.
+  dropped files are handled in one paste; folders become path blocks.
 - Pasted text longer than 10 lines or 800 characters folds to a
   `[pasted N line(s)]` placeholder and is restored when the message is sent.
   `Ctrl+V` reads clipboard files and plain text as well as images; copied files
-  outside the workspace are imported as managed copies.
-- Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
-  that copy. The folder button accepts an existing workspace path. A session
-  accepts at most 10 attachments of 20 MiB each; Backspace at the start of the
-  input removes the last attachment. Long pasted text uses the same placeholder
-  rule. The `.lycwl` directory is gitignored.
+  outside the workspace are imported as managed copies. A message over 1 MiB is
+  stored as a managed `.txt` attachment and replaced by a short pointer.
+- Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` using
+  512 KiB resumable chunks (`open`/`write`/`close`); remote clients can resume
+  at the last received offset. The folder button accepts an existing workspace
+  path and `@` lists workspace files. A session accepts at most 10 attachments
+  of 20 MiB each; images are capped at 5 MiB and 8000px, then scaled to 2000px
+  before model delivery. Backspace at the start of the input removes the last
+  attachment. Long pasted text uses the same placeholder rule, and a message
+  over 1 MiB becomes a text attachment. The `.lycwl` directory is gitignored.
 - Before submission the server revalidates every path: workspace containment,
   regular file, no symbolic link, size limit. The managed `.lycwl` and
   `attachments` directories are checked with `lstat`/`realpath` and must remain

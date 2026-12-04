@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import type { Attachment } from "../../domain/attachment/attachment.ts";
 import { MAX_PATH_ATTACHMENT_BYTES } from "../../domain/attachment/limits.ts";
 import type { InternalEvent } from "../../ports/event-log.ts";
@@ -35,6 +36,15 @@ export async function checkAttachmentAvailability(
   const unsafe: Attachment[] = [];
   for (const attachment of attachments) {
     try {
+      if (attachment.kind === "folder") {
+        const info = await lstat(attachment.path);
+        if (info.isSymbolicLink() || !info.isDirectory()) {
+          unsafe.push(attachment);
+          continue;
+        }
+        available.push(attachment);
+        continue;
+      }
       const { handle, info } = await openCheckedFile(
         workspaceRoot,
         attachment.path,

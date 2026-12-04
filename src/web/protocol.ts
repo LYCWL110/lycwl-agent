@@ -147,6 +147,13 @@ export type WebAttachmentPathRequest = Readonly<{
   copy?: boolean;
 }>;
 
+/** Open a resumable chunked upload. */
+export type WebAttachmentChunkOpen = Readonly<{
+  name: string;
+  mediaType: string;
+  size: number;
+}>;
+
 /** Raw request-body upload: the bytes arrive as a stream, not base64. */
 export type WebAttachmentStreamUpload = Readonly<{
   name: string;
@@ -172,6 +179,19 @@ export type WebAttachmentService = Readonly<{
   importCopy?: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
   /** Optional streaming path; falls back to `upload` with a buffered body. */
   uploadStream?: (request: WebAttachmentStreamUpload, sessionId: string) => Promise<WebAttachment>;
+  /** Resumable upload: open, write chunks at exact offsets, then close. */
+  openUpload?: (
+    request: WebAttachmentChunkOpen,
+    sessionId: string,
+  ) => Promise<{ uploadId: string; received: number }>;
+  writeUpload?: (
+    uploadId: string,
+    offset: number,
+    data: Uint8Array,
+    sessionId: string,
+  ) => Promise<{ received: number }>;
+  closeUpload?: (uploadId: string, sessionId: string) => Promise<WebAttachment>;
+  cancelUpload?: (uploadId: string, sessionId: string) => Promise<void>;
   trackDraft?: (attachment: WebAttachment) => string | undefined;
   discardDrafts?: (sessionId: string, refs: readonly string[]) => Promise<void>;
   reserveSubmission?: (

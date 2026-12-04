@@ -22,7 +22,7 @@ const PROTOCOL_MODALITIES = {
  * can use a path reference and still let the user configure an override later.
  */
 export function resolveInputCapability(protocol, model, kind, catalog, providerModels, override) {
-    if (kind === "text" || kind === "binary")
+    if (kind === "text" || kind === "binary" || kind === "folder")
         return "unsupported";
     if (!PROTOCOL_MODALITIES[protocol].includes(kind))
         return "unsupported";

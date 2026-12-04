@@ -270,6 +270,7 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     assets: bundledAssetSource(),
     listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
     attachments: attachmentStore,
+    workspaceRoot: options.workspaceRoot,
     capabilities: options.capabilityCatalog,
     ...(options.attachmentProviderPolicies === undefined
       ? {}

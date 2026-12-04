@@ -30,7 +30,7 @@ it("removes only the selected Web attachment from the outgoing body, even with i
     const API = { message: "/api/message", attachments: "/api/attachments" };
     const IMAGE_TYPES = new Set(["image/png"]), MAX_FILE_BYTES = 16;
     let attachKey = "", pendingScroll = false;
-    const renderComposer = () => {}, deliveryTitle = () => "", deliveryBadge = () => "", autoGrowComposer = () => {}, expandPastedBlocks = (text) => text;
+    const renderComposer = () => {}, deliveryTitle = () => "", deliveryBadge = () => "", autoGrowComposer = () => {}, expandPastedBlocks = (text) => text, hideFileSuggestions = () => {};
     const el = () => ({ children: [], append(item) { this.children.push(item); },
       replaceChildren() { this.children = []; }, setAttribute() {},
       addEventListener(_event, cb) { this.click = cb; } });

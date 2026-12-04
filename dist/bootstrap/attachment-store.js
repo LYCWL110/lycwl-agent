@@ -6,16 +6,25 @@ import path from "node:path";
 import { attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.js";
 import { MAX_PATH_ATTACHMENT_BYTES } from "../domain/attachment/limits.js";
 import { CheckedFileError, openCheckedFile, readCheckedBytes, sameFileVersion, } from "../services/files/checked-file.js";
+import { classifySensitiveRead, resolveWorkspacePath, } from "../services/permission/workspace-path.js";
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_CHUNK_BYTES = 512 * 1024;
+const MAX_OPEN_UPLOADS = 4;
+const UPLOAD_IDLE_MS = 60_000;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
 const MAX_TRACKED_DRAFT_REFS = 4096;
 export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"];
 export class AttachmentError extends Error {
     code;
-    constructor(code, message) {
+    /** Bytes already received, for a resumable upload rejection. */
+    received;
+    constructor(code, message, received) {
         super(message);
         this.code = code;
+        if (received !== undefined)
+            this.received = received;
     }
 }
 export function createAttachmentStore(options) {
@@ -31,6 +40,7 @@ export function createAttachmentStore(options) {
     const released = new WeakSet();
     const draftRefs = new Map();
     const refsByFile = new WeakMap();
+    const chunkUploads = new Map();
     async function openAttachment(requested, allowOutside = false) {
         try {
             return await openCheckedFile(options.workspaceRoot, requested, MAX_PATH_ATTACHMENT_BYTES, allowOutside);
@@ -124,9 +134,25 @@ export function createAttachmentStore(options) {
                 discarding.delete(attachment);
         }
     }
+    async function sweepUploads() {
+        const cutoff = now() - UPLOAD_IDLE_MS;
+        for (const [uploadId, entry] of chunkUploads) {
+            if (entry.touched >= cutoff)
+                continue;
+            chunkUploads.delete(uploadId);
+            await rm(entry.path, { force: true }).catch(() => undefined);
+        }
+    }
+    function liveUpload(uploadId, sessionId) {
+        const entry = chunkUploads.get(uploadId);
+        if (entry === undefined || entry.sessionId !== sessionId)
+            throw new AttachmentError("upload_unknown", "upload is unknown or expired");
+        return entry;
+    }
     async function writeManagedStream(request, sessionId, maxBytes, source) {
         const name = safeName(request.name);
         const mediaType = mediaTypeOf(name, request.mediaType);
+        const limit = source === "upload" && mediaType.startsWith("image/") ? MAX_IMAGE_BYTES : maxBytes;
         await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
         const used = await managedBytes(options.workspaceRoot);
         const remaining = quotaBytes - used;
@@ -140,8 +166,8 @@ export function createAttachmentStore(options) {
         try {
             for await (const chunk of request.stream) {
                 total += chunk.byteLength;
-                if (total > maxBytes)
-                    throw new AttachmentError("attachment_too_large", `attachment exceeds ${Math.floor(maxBytes / (1024 * 1024))} MiB`);
+                if (total > limit)
+                    throw new AttachmentError("attachment_too_large", `attachment exceeds ${Math.floor(limit / (1024 * 1024))} MiB`);
                 if (total > remaining)
                     throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
                 await handle.write(chunk);
@@ -173,6 +199,8 @@ export function createAttachmentStore(options) {
                 throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
             const name = safeName(request.name);
             const mediaType = mediaTypeOf(name, request.mediaType);
+            if (mediaType.startsWith("image/") && bytes.byteLength > MAX_IMAGE_BYTES)
+                throw new AttachmentError("attachment_too_large", "image exceeds 5 MiB");
             const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
             const target = path.join(directory, `${randomUUID()}-${name}`);
             await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
@@ -180,6 +208,87 @@ export function createAttachmentStore(options) {
         },
         async uploadStream(request, sessionId) {
             return writeManagedStream(request, sessionId, MAX_UPLOAD_BYTES, "upload");
+        },
+        async openUpload(request, sessionId) {
+            await sweepUploads();
+            if (chunkUploads.size >= MAX_OPEN_UPLOADS)
+                throw new AttachmentError("too_many_uploads", "too many uploads are open");
+            if (!Number.isSafeInteger(request.size) || request.size <= 0)
+                throw new AttachmentError("invalid_attachment", "upload size is invalid");
+            if (request.size > MAX_UPLOAD_BYTES)
+                throw new AttachmentError("attachment_too_large", "attachment exceeds 20 MiB");
+            const name = safeName(request.name);
+            const mediaType = mediaTypeOf(name, request.mediaType);
+            if (mediaType.startsWith("image/") && request.size > MAX_IMAGE_BYTES)
+                throw new AttachmentError("attachment_too_large", "image exceeds 5 MiB");
+            await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
+            const used = await managedBytes(options.workspaceRoot);
+            if (used + request.size > quotaBytes)
+                throw new AttachmentError("attachment_quota_exceeded", "attachment storage quota exceeded");
+            const directory = await ensureSessionDirectory(options.workspaceRoot, sessionId);
+            const uploadId = randomUUID();
+            const temporary = path.join(directory, `upload-${uploadId}.part`);
+            const handle = await open(temporary, "wx", 0o600);
+            await handle.close();
+            chunkUploads.set(uploadId, {
+                sessionId,
+                path: temporary,
+                name,
+                mediaType,
+                size: request.size,
+                received: 0,
+                touched: now(),
+            });
+            return { uploadId, received: 0 };
+        },
+        async writeUpload(uploadId, offset, data, sessionId) {
+            await sweepUploads();
+            const entry = liveUpload(uploadId, sessionId);
+            if (!Number.isSafeInteger(offset) || offset !== entry.received)
+                throw new AttachmentError("upload_offset", "upload offset does not match", entry.received);
+            if (data.byteLength === 0 || data.byteLength > MAX_CHUNK_BYTES)
+                throw new AttachmentError("invalid_attachment", "upload chunk size is invalid");
+            if (entry.received + data.byteLength > entry.size)
+                throw new AttachmentError("upload_incomplete", "upload chunk exceeds the declared size", entry.received);
+            const handle = await open(entry.path, "r+");
+            try {
+                let written = 0;
+                while (written < data.byteLength) {
+                    const result = await handle.write(data, written, data.byteLength - written, offset + written);
+                    if (result.bytesWritten === 0)
+                        throw new AttachmentError("upload_incomplete", "upload chunk could not be written");
+                    written += result.bytesWritten;
+                }
+            }
+            finally {
+                await handle.close();
+            }
+            entry.received += data.byteLength;
+            entry.touched = now();
+            return { received: entry.received };
+        },
+        async closeUpload(uploadId, sessionId) {
+            await sweepUploads();
+            const entry = liveUpload(uploadId, sessionId);
+            if (entry.received !== entry.size)
+                throw new AttachmentError("upload_incomplete", "upload is not complete", entry.received);
+            chunkUploads.delete(uploadId);
+            const target = path.join(path.dirname(entry.path), `${randomUUID()}-${entry.name}`);
+            try {
+                await rename(entry.path, target);
+                return await managedAttachment(entry.name, entry.mediaType, target, entry.size, sessionId, "upload");
+            }
+            catch (error) {
+                await rm(target, { force: true }).catch(() => undefined);
+                throw error;
+            }
+        },
+        async cancelUpload(uploadId, sessionId) {
+            const entry = chunkUploads.get(uploadId);
+            if (entry === undefined || entry.sessionId !== sessionId)
+                return;
+            chunkUploads.delete(uploadId);
+            await rm(entry.path, { force: true }).catch(() => undefined);
         },
         async importCopy(requestedPath, sessionId) {
             const absolute = path.resolve(expandHome(requestedPath));
@@ -195,6 +304,33 @@ export function createAttachmentStore(options) {
             }
         },
         async fromPath(requestedPath, sessionId) {
+            const supplied = resolveWorkspacePath(options.workspaceRoot, requestedPath);
+            if (!supplied.ok)
+                throw new AttachmentError("invalid_path", "attachment path is invalid");
+            if (!supplied.value.withinWorkspace)
+                throw new AttachmentError("outside_workspace", "attachment path is outside the workspace");
+            if (classifySensitiveRead({
+                absolutePath: supplied.value.absolutePath,
+                isDirectory: true,
+            }) !== null)
+                throw new AttachmentError("invalid_path", "sensitive paths cannot be attachments");
+            const directoryInfo = await lstat(supplied.value.absolutePath).catch(() => null);
+            if (directoryInfo?.isDirectory() === true) {
+                const name = path.basename(supplied.value.absolutePath);
+                return {
+                    id: randomUUID(),
+                    name,
+                    path: supplied.value.absolutePath,
+                    mediaType: "inode/directory",
+                    bytes: 0,
+                    kind: "folder",
+                    source: "user",
+                    sessionId,
+                    createdAt: new Date().toISOString(),
+                    modifiedAtMs: Number(directoryInfo.mtimeMs),
+                    ownership: "original",
+                };
+            }
             const { handle, absolutePath, resolvedPath, workspaceRoot, info } = await openAttachment(requestedPath);
             await handle.close();
             const managedRoot = path.join(workspaceRoot, ...ATTACHMENT_STORAGE_DIRECTORY);

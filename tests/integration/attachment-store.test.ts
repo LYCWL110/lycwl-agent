@@ -90,6 +90,21 @@ describe("attachment store", () => {
     }
   });
 
+  it("references a workspace folder as a path block instead of copying it", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      await mkdir(path.join(root, "notes"));
+      const store = createAttachmentStore({ workspaceRoot: root });
+      const attachment = await store.fromPath("notes", "session-1");
+      assert.equal(attachment.kind, "folder");
+      assert.equal(attachment.bytes, 0);
+      assert.equal(attachment.path, path.join(root, "notes"));
+      assert.equal(attachment.ownership, "original");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("references an existing workspace file without copying it", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
     try {
@@ -149,6 +164,60 @@ describe("attachment store", () => {
       assert.equal(resolved.mediaType, "image/png");
       assert.equal((await store.readBytes(resolved, 8)).toString(), "PNG");
       await assert.rejects(store.fromPath(attachment.path, "session-2"), /different session/u);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts a resumable chunked upload and writes it at exact offsets", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      assert.ok(store.openUpload !== undefined);
+      const opened = await store.openUpload(
+        { name: "chunked.txt", mediaType: "text/plain", size: 11 },
+        "session-1",
+      );
+      assert.equal(opened.received, 0);
+      assert.ok(store.writeUpload !== undefined);
+      const first = await store.writeUpload(opened.uploadId, 0, Buffer.from("hello "), "session-1");
+      assert.equal(first.received, 6);
+      await assert.rejects(store.writeUpload(opened.uploadId, 0, Buffer.from("bad"), "session-1"), {
+        code: "upload_offset",
+      });
+      assert.ok(store.closeUpload !== undefined);
+      await assert.rejects(store.closeUpload(opened.uploadId, "session-1"), {
+        code: "upload_incomplete",
+      });
+      const second = await store.writeUpload(opened.uploadId, 6, Buffer.from("world"), "session-1");
+      assert.equal(second.received, 11);
+      const attachment = await store.closeUpload(opened.uploadId, "session-1");
+      assert.equal(attachment.name, "chunked.txt");
+      assert.equal(attachment.bytes, 11);
+      assert.equal(await readFile(attachment.path, "utf8"), "hello world");
+      const names = await readdir(path.dirname(attachment.path));
+      assert.equal(
+        names.some((name) => name.endsWith(".part")),
+        false,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels a chunked upload and removes its temporary file", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      assert.ok(store.openUpload !== undefined && store.cancelUpload !== undefined);
+      const opened = await store.openUpload(
+        { name: "cancel.txt", mediaType: "text/plain", size: 5 },
+        "session-1",
+      );
+      await store.writeUpload(opened.uploadId, 0, Buffer.from("ab"), "session-1");
+      await store.cancelUpload(opened.uploadId, "session-1");
+      const directory = path.join(root, ".lycwl", "attachments", "session-1");
+      assert.deepEqual(await readdir(directory).catch(() => []), []);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

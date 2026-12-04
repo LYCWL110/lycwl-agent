@@ -42,9 +42,14 @@ const API = {
   config: "/api/config",
   models: "/api/models",
   model: "/api/model",
+  files: "/api/files",
   attachments: "/api/attachments",
   attachmentsRaw: "/api/attachments/raw",
   attachmentPath: "/api/attachments/path",
+  chunkOpen: "/api/attachments/chunk/open",
+  chunkWrite: "/api/attachments/chunk/write",
+  chunkClose: "/api/attachments/chunk/close",
+  chunkCancel: "/api/attachments/chunk/cancel",
   attachmentDelivery: "/api/attachments/delivery",
   attachmentDiscard: "/api/attachments/discard",
 };
@@ -74,6 +79,9 @@ const DELIVERY_REASONS = {
 };
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 8000;
+const MODEL_IMAGE_DIMENSION = 2000;
 const PASTE_BLOCK_LINES = 10;
 const PASTE_BLOCK_CHARS = 800;
 
@@ -143,6 +151,7 @@ const dom = {
   attachBtn: document.getElementById("attach-btn"),
   attachPathBtn: document.getElementById("attach-path-btn"),
   attachChips: document.getElementById("attach-chips"),
+  fileSuggestions: document.getElementById("file-suggestions"),
   imageInput: document.getElementById("image-input"),
   modelPill: document.getElementById("model-pill"),
   contextMeter: document.getElementById("context-meter"),
@@ -579,6 +588,7 @@ function applySnapshot(next) {
   if (previousSessionId !== null && next.sessionId !== previousSessionId) {
     state.attachments = [];
     state.pastedBlocks = [];
+    hideFileSuggestions();
     attachKey = "";
     questionState = { questionId: "", version: -1, selected: new Set() };
     pendingScroll = true;
@@ -1720,6 +1730,83 @@ function openAttachmentPreview(attachment) {
 
 // --------------------------- composer actions ------------------------------
 
+let fileSuggestionSeq = 0;
+let fileSuggestions = [];
+let fileSuggestionIndex = 0;
+let fileSuggestionRange = { start: 0, end: 0 };
+let fileSuggestionTimer = null;
+
+function hideFileSuggestions() {
+  fileSuggestions = [];
+  fileSuggestionIndex = 0;
+  dom.fileSuggestions.hidden = true;
+  dom.fileSuggestions.replaceChildren();
+}
+
+function renderFileSuggestions() {
+  dom.fileSuggestions.replaceChildren();
+  if (fileSuggestions.length === 0) {
+    dom.fileSuggestions.hidden = true;
+    return;
+  }
+  dom.fileSuggestions.hidden = false;
+  fileSuggestions.forEach((path, index) => {
+    const button = el("button", "file-suggestion", path);
+    button.type = "button";
+    button.dataset.active = index === fileSuggestionIndex ? "true" : "false";
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+    });
+    button.addEventListener("click", () => {
+      void chooseFileSuggestion(path);
+    });
+    dom.fileSuggestions.append(button);
+  });
+}
+
+async function refreshFileSuggestions() {
+  const input = dom.composerInput;
+  const cursor = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, cursor);
+  const match = /(?:^|\s)@([^\s@]*)$/u.exec(before);
+  if (match === null) {
+    hideFileSuggestions();
+    return;
+  }
+  const query = match[1] ?? "";
+  const start = cursor - query.length - 1;
+  const end = cursor;
+  const seq = ++fileSuggestionSeq;
+  try {
+    const response = await fetch(`${API.files}?query=${encodeURIComponent(query)}`);
+    const payload = await response.json();
+    if (seq !== fileSuggestionSeq || !response.ok || payload === null || payload.ok !== true) return;
+    fileSuggestions = Array.isArray(payload.files) ? payload.files.slice(0, 30) : [];
+    fileSuggestionIndex = 0;
+    fileSuggestionRange = { start, end };
+    if (fileSuggestions.length === 0) hideFileSuggestions();
+    else renderFileSuggestions();
+  } catch {
+    if (seq === fileSuggestionSeq) hideFileSuggestions();
+  }
+}
+
+async function chooseFileSuggestion(path) {
+  const input = dom.composerInput;
+  input.setRangeText("", fileSuggestionRange.start, fileSuggestionRange.end, "end");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  hideFileSuggestions();
+  const payload = await postJson(API.attachmentPath, {
+    path,
+    ...(state.snapshot?.sessionId === undefined
+      ? {}
+      : { sessionId: state.snapshot.sessionId }),
+  });
+  if (payload === null) return;
+  rememberAttachment(payload);
+  void refreshAttachmentDelivery();
+}
+
 function pasteLineCount(text) {
   const trimmed = String(text).replace(/\r\n?/gu, "\n").replace(/\n+$/u, "");
   return trimmed.length === 0 ? 0 : trimmed.split("\n").length;
@@ -1807,6 +1894,7 @@ async function handleSend() {
 
   dom.composerInput.value = "";
   state.pastedBlocks = [];
+  hideFileSuggestions();
   state.attachments = state.attachments.filter((entry) => !submittedAttachments.includes(entry));
   autoGrowComposer();
   void refreshAttachmentDelivery();
@@ -1835,19 +1923,63 @@ async function handleSlashCommand(raw) {
   showToast("该命令请在终端中使用", "warn");
 }
 
+async function prepareImageFile(file) {
+  if (!IMAGE_TYPES.has(file.type)) return file;
+  if (file.size > MAX_IMAGE_BYTES) {
+    showToast(`图片过大（上限 5 MB）：${file.name}`, "warn");
+    return null;
+  }
+  if (typeof createImageBitmap !== "function") return file;
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+  try {
+    if (bitmap.width > MAX_IMAGE_DIMENSION || bitmap.height > MAX_IMAGE_DIMENSION) {
+      showToast(`图片尺寸过大（上限 8000px）：${file.name}`, "warn");
+      return null;
+    }
+    const longest = Math.max(bitmap.width, bitmap.height);
+    if (longest <= MODEL_IMAGE_DIMENSION) return file;
+    const canvas = document.createElement("canvas");
+    const scale = MODEL_IMAGE_DIMENSION / longest;
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (context === null) return file;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (blob === null) return file;
+    const name = file.name.includes(".")
+      ? `${file.name.slice(0, file.name.lastIndexOf("."))}.jpg`
+      : `${file.name}.jpg`;
+    const resized = new File([blob], name, {
+      type: "image/jpeg",
+      lastModified: file.lastModified,
+    });
+    return resized.size <= MAX_IMAGE_BYTES ? resized : null;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
 async function addFiles(fileList) {
   const sessionId = state.snapshot?.sessionId;
   const files = [...fileList];
-  for (const file of files) {
+  for (const raw of files) {
     if (state.attachments.length >= MAX_ATTACHMENTS) {
       showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件。`, "warn");
       break;
     }
+    const file = await prepareImageFile(raw);
+    if (file === null) continue;
     if (file.size > MAX_FILE_BYTES) {
       showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
       continue;
     }
-    const payload = await uploadRawAttachment(file);
+    const payload = await uploadChunkedAttachment(file);
     if (state.snapshot?.sessionId !== sessionId) return;
     if (payload !== null) rememberAttachment(payload);
   }
@@ -1859,6 +1991,90 @@ function rememberAttachment(payload) {
   if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
   if (payload.draftRef !== undefined) attachment.draftRef = payload.draftRef;
   state.attachments = [...state.attachments, attachment];
+}
+
+const UPLOAD_CHUNK_BYTES = 512 * 1024;
+
+async function uploadChunkedAttachment(file) {
+  const sessionId = state.snapshot?.sessionId;
+  const open = await postJsonResult(API.chunkOpen, {
+    name: file.name,
+    mediaType: file.type || "application/octet-stream",
+    size: file.size,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
+  if (!open.ok) {
+    if (open.status === 501) return uploadRawAttachment(file);
+    showToast(
+      open.payload !== null && typeof open.payload.message === "string"
+        ? open.payload.message
+        : `上传失败（HTTP ${open.status}）`,
+      "error",
+    );
+    return null;
+  }
+  const uploadId = open.payload?.uploadId;
+  if (typeof uploadId !== "string" || uploadId.length === 0) {
+    showToast("上传失败：服务没有返回上传编号。", "error");
+    return null;
+  }
+  let offset = typeof open.payload.received === "number" ? open.payload.received : 0;
+  let tries = 0;
+  while (offset < file.size) {
+    const chunk = await file.slice(offset, offset + UPLOAD_CHUNK_BYTES).arrayBuffer();
+    try {
+      const response = await fetch(API.chunkWrite, {
+        method: "POST",
+        headers: { "x-upload-id": uploadId, "x-upload-offset": String(offset) },
+        body: chunk,
+      });
+      const payload = await response.json();
+      if (!response.ok || payload === null || payload.ok !== true) {
+        const code = payload !== null ? payload.code : undefined;
+        const received = payload !== null ? payload.received : undefined;
+        if (
+          (code === "upload_offset" || code === "upload_incomplete") &&
+          Number.isInteger(received) &&
+          received >= 0 &&
+          received <= file.size
+        ) {
+          offset = received;
+          tries = 0;
+          continue;
+        }
+        const message =
+          payload !== null && typeof payload.message === "string"
+            ? payload.message
+            : `上传失败（HTTP ${response.status}）`;
+        showToast(message, "error");
+        void postJson(API.chunkCancel, { uploadId, sessionId });
+        return null;
+      }
+      offset = typeof payload.received === "number" ? payload.received : offset + chunk.byteLength;
+      tries = 0;
+    } catch {
+      tries += 1;
+      if (tries >= 3) {
+        showToast(`上传失败：${file.name}`, "error");
+        void postJson(API.chunkCancel, { uploadId, sessionId });
+        return null;
+      }
+    }
+  }
+  const closed = await postJsonResult(API.chunkClose, {
+    uploadId,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
+  if (!closed.ok) {
+    showToast(
+      closed.payload !== null && typeof closed.payload.message === "string"
+        ? closed.payload.message
+        : "上传失败：文件没有收齐。",
+      "error",
+    );
+    return null;
+  }
+  return closed.payload;
 }
 
 async function uploadRawAttachment(file) {
@@ -2705,6 +2921,27 @@ function wireEvents() {
   });
 
   dom.composerInput.addEventListener("keydown", (event) => {
+    if (!dom.fileSuggestions.hidden) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        fileSuggestionIndex =
+          (fileSuggestionIndex + delta + fileSuggestions.length) % fileSuggestions.length;
+        renderFileSuggestions();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const chosen = fileSuggestions[fileSuggestionIndex];
+        if (chosen !== undefined) void chooseFileSuggestion(chosen);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        hideFileSuggestions();
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void handleSend();
@@ -2720,7 +2957,14 @@ function wireEvents() {
       removeDraftAttachments([state.attachments[state.attachments.length - 1]]);
     }
   });
-  dom.composerInput.addEventListener("input", autoGrowComposer);
+  dom.composerInput.addEventListener("input", () => {
+    autoGrowComposer();
+    if (fileSuggestionTimer !== null) clearTimeout(fileSuggestionTimer);
+    fileSuggestionTimer = setTimeout(() => {
+      fileSuggestionTimer = null;
+      void refreshFileSuggestions();
+    }, 120);
+  });
   dom.composerInput.addEventListener("paste", (event) => {
     const data = event.clipboardData;
     const files = data === null ? [] : [...data.files];

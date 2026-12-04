@@ -44,6 +44,11 @@ it for the client author; if they disagree, the TypeScript types win.
 | `POST` | `/api/attachments`   | `WebAttachmentUpload`         | `WebAttachmentResponse`     |
 | `POST` | `/api/attachments/raw` | raw body + `x-attachment-name`/`x-attachment-type` | `WebAttachmentResponse` |
 | `POST` | `/api/attachments/path` | `WebAttachmentPathRequest` | `WebAttachmentResponse`     |
+| `POST` | `/api/attachments/chunk/open` | `{ name, mediaType, size }` | `{ uploadId, received }` |
+| `POST` | `/api/attachments/chunk/write` | raw bytes + `x-upload-id`/`x-upload-offset` | `{ received }` |
+| `POST` | `/api/attachments/chunk/close` | `{ uploadId }` | `WebAttachmentResponse` |
+| `POST` | `/api/attachments/chunk/cancel` | `{ uploadId }` | `WebCommandResponse` |
+| `GET`  | `/api/files?query=…` | — | `{ files: string[] }` |
 
 `GET /` and `GET /assets/*` serve the static client. Unknown extension-less `GET`
 paths serve `index.html` (single-page app). Static assets are cached briefly
@@ -161,7 +166,9 @@ the bytes directly as the request body, with the name percent-encoded in
 `x-attachment-name` and the MIME type in `x-attachment-type`; the browser client
 uses this path to avoid base64 inflation, and the server writes the body to the
 managed directory as it arrives instead of buffering it first. All write under
-`<workspace>/.lycwl/attachments/<session>/`. The path endpoint accepts
+`<workspace>/.lycwl/attachments/<session>/`. Chunk writes are capped at 512 KiB;
+an open upload expires after 60 seconds without a write, and at most four stay
+open. The path endpoint accepts
 `{ path }` for an existing workspace file; `{ path, copy: true }` is the explicit
 approval to copy a path outside the workspace into managed storage (the source is
 read only). All return:

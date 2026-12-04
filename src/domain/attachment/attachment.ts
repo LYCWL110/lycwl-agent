@@ -6,7 +6,7 @@
  * Office archives, shell for anything else), which keeps large binaries out of
  * the prompt and lets the same file be read only when it is actually needed.
  */
-export type AttachmentKind = "image" | "pdf" | "text" | "binary";
+export type AttachmentKind = "image" | "pdf" | "text" | "binary" | "folder";
 
 export const NATIVE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type NativeImageType = (typeof NATIVE_IMAGE_TYPES)[number];

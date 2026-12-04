@@ -391,7 +391,7 @@ const payloadChecks = {
             path: text,
             mediaType: text,
             bytes: integer,
-            kind: oneOf("image", "pdf", "text", "binary"),
+            kind: oneOf("image", "pdf", "text", "binary", "folder"),
           },
           {
             source: oneOf("user", "upload"),
