@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { createReadDocumentTool } from "../../src/adapters/tools/document-tool.ts";
+import { createReadPdfTool } from "../../src/adapters/tools/pdf-tool.ts";
 import {
   createAttachmentStore,
   deleteSessionAttachments,
@@ -282,6 +293,67 @@ describe("attachment store", () => {
       await assert.rejects(store.fromPath("../outside.txt", "session-1"), {
         code: "outside_workspace",
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses directory aliases that resolve outside the workspace or into protected paths", async () => {
+    const base = await mkdtemp(path.join(tmpdir(), "lycwl-attachment-boundary-"));
+    try {
+      const root = path.join(base, "workspace");
+      const outside = path.join(base, "outside");
+      const protectedDirectory = path.join(root, ".git");
+      await mkdir(protectedDirectory, { recursive: true });
+      await mkdir(outside);
+      await writeFile(path.join(outside, "sample.pdf"), "fixture");
+      await writeFile(path.join(outside, "sample.zip"), "fixture");
+      await writeFile(path.join(protectedDirectory, "sample.txt"), "fixture");
+      await symlink(outside, path.join(root, "external"), "junction");
+      await symlink(protectedDirectory, path.join(root, "internal"), "junction");
+      const store = createAttachmentStore({ workspaceRoot: root });
+      await assert.rejects(store.fromPath("external/sample.pdf", "session-1"), {
+        code: "symbolic_link",
+      });
+      await assert.rejects(store.fromPath("internal/sample.txt", "session-1"), {
+        code: "invalid_path",
+      });
+      const tools = [
+        [
+          "read_pdf",
+          "external/sample.pdf",
+          createReadPdfTool({
+            workspaceRoot: root,
+            run: async () => assert.fail("denied files must not reach a subprocess"),
+          }),
+        ],
+        ["read_document", "external/sample.zip", createReadDocumentTool({ workspaceRoot: root })],
+      ] as const;
+      for (const [toolName, requested, tool] of tools) {
+        const result = await tool.execute({
+          toolCallId: "denied",
+          toolName,
+          arguments: { path: requested },
+        });
+        assert.equal(result.status, "failed");
+        assert.equal(result.safeCode, "symbolic_link");
+      }
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("does not deliver bytes from a different ordinary file substituted after inspection", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attachment-version-"));
+    try {
+      const file = path.join(root, "report.pdf");
+      await writeFile(file, "original");
+      const store = createAttachmentStore({ workspaceRoot: root });
+      const attachment = await store.fromPath("report.pdf", "session-1");
+      assert.equal((await store.readBytes(attachment, 1024)).toString(), "original");
+      await rename(file, path.join(root, "old.pdf"));
+      await writeFile(file, "replaced");
+      await assert.rejects(store.readBytes(attachment, 1024), { code: "file_changed" });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

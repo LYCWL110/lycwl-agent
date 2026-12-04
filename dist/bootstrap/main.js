@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadModelsDevCatalog } from "../adapters/network/models-dev-catalog.js";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.js";
@@ -503,7 +503,7 @@ async function startSession() {
                     documents.push({
                         name: attachment.name,
                         mediaType: "application/pdf",
-                        base64: (await readFile(attachment.path)).toString("base64"),
+                        base64: (await store.readBytes(attachment, attachmentLimits.nativePdfMaxBytes)).toString("base64"),
                     });
                 }
                 catch {

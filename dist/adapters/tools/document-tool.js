@@ -1,6 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
 import { mediaTypeOf } from "../../domain/attachment/attachment.js";
-import { classifySensitiveRead, resolveWorkspacePath, } from "../../services/permission/workspace-path.js";
+import { CheckedFileError, openCheckedFile, readCheckedBytes, } from "../../services/files/checked-file.js";
 import { openZip, ZipError } from "./zip-reader.js";
 const OUTPUT_MAX_CHARS = 20_000;
 const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024;
@@ -86,57 +85,47 @@ export function createReadDocumentTool(dependencies) {
                 return { status: "failed", safeCode: parsed.code, text: null };
             if (request.signal?.aborted)
                 return { status: "failed", safeCode: "tool_cancelled", text: null };
-            const resolved = resolveWorkspacePath(dependencies.workspaceRoot, parsed.value.path);
-            if (!resolved.ok)
-                return { status: "failed", safeCode: resolved.code, text: null };
-            if (!resolved.value.withinWorkspace)
-                return { status: "failed", safeCode: "outside_workspace", text: null };
-            if (classifySensitiveRead({ absolutePath: resolved.value.absolutePath, isDirectory: false }))
-                return { status: "failed", safeCode: "sensitive_path", text: null };
-            let info;
-            try {
-                info = await lstat(resolved.value.absolutePath);
-            }
-            catch (error) {
-                const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
-                return {
-                    status: "failed",
-                    safeCode: code === "ENOENT" ? "not_found" : "invalid_path",
-                    text: null,
-                };
-            }
-            if (info.isSymbolicLink())
-                return { status: "failed", safeCode: "symbolic_link", text: null };
-            if (!info.isFile())
-                return { status: "failed", safeCode: "not_a_file", text: null };
-            if (info.size > MAX_DOCUMENT_BYTES)
-                return { status: "failed", safeCode: "document_too_large", text: null };
-            const name = resolved.value.absolutePath.split(/[\\/]/u).at(-1) ?? "document";
-            const reader = findDocumentReader(name, mediaTypeOf(name));
-            if (reader === null) {
-                return {
-                    status: "failed",
-                    safeCode: "unsupported_document_format",
-                    text: `read_document supports: ${[
-                        ...new Set(DOCUMENT_READERS.flatMap((candidate) => candidate.extensions)),
-                    ]
-                        .map((extension) => `.${extension}`)
-                        .join(", ")}`,
-                };
-            }
-            if (parsed.value.entry !== undefined && reader.id !== "zip") {
-                return {
-                    status: "failed",
-                    safeCode: "unsupported_argument",
-                    text: "entry is only valid for .zip archives",
-                };
-            }
+            let absolutePath;
+            let reader;
             let bytes;
             try {
-                bytes = await readFile(resolved.value.absolutePath);
+                const file = await openCheckedFile(dependencies.workspaceRoot, parsed.value.path, MAX_DOCUMENT_BYTES);
+                try {
+                    absolutePath = file.absolutePath;
+                    const name = absolutePath.split(/[\\/]/u).at(-1) ?? "document";
+                    const matched = findDocumentReader(name, mediaTypeOf(name));
+                    if (matched === null) {
+                        return {
+                            status: "failed",
+                            safeCode: "unsupported_document_format",
+                            text: `read_document supports: ${[
+                                ...new Set(DOCUMENT_READERS.flatMap((candidate) => candidate.extensions)),
+                            ]
+                                .map((extension) => `.${extension}`)
+                                .join(", ")}`,
+                        };
+                    }
+                    if (parsed.value.entry !== undefined && matched.id !== "zip") {
+                        return {
+                            status: "failed",
+                            safeCode: "unsupported_argument",
+                            text: "entry is only valid for .zip archives",
+                        };
+                    }
+                    reader = matched;
+                    bytes = await readCheckedBytes(file);
+                }
+                finally {
+                    await file.handle.close();
+                }
             }
-            catch {
-                return { status: "failed", safeCode: "document_read_failed", text: null };
+            catch (error) {
+                const code = error instanceof CheckedFileError ? error.code : "document_read_failed";
+                return {
+                    status: "failed",
+                    safeCode: code === "file_too_large" ? "document_too_large" : code,
+                    text: null,
+                };
             }
             let read;
             try {
@@ -164,9 +153,9 @@ export function createReadDocumentTool(dependencies) {
             return {
                 status: "succeeded",
                 text: [
-                    `read_document: ${resolved.value.absolutePath}`,
+                    `read_document: ${absolutePath}`,
                     `format ${read.format}`,
-                    `bytes ${info.size}`,
+                    `bytes ${bytes.byteLength}`,
                     bounded,
                 ].join("\n"),
             };

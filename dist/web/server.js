@@ -11,7 +11,6 @@
  * state-changing requests must not carry a foreign `Origin` (cross-site POST), and
  * the JSON body is bounded because images travel base64 inline.
  */
-import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { renderAttachmentBlock } from "../domain/attachment/attachment.js";
 import { supportsNativeInput } from "../domain/attachment/capabilities.js";
@@ -340,7 +339,7 @@ export async function startWebServer(options) {
                 sendFailure(response, 413, "bad_request", "attachment is too large to preview");
                 return;
             }
-            const bytes = await readFile(attachment.path);
+            const bytes = await options.attachments.readBytes(attachment, 16 * 1024 * 1024);
             response.writeHead(200, {
                 "Content-Type": attachment.mediaType,
                 "Content-Length": String(bytes.byteLength),
@@ -652,7 +651,7 @@ export async function startWebServer(options) {
                         documents.push({
                             name: attachment.name,
                             mediaType: "application/pdf",
-                            base64: (await readFile(attachment.path)).toString("base64"),
+                            base64: (await options.attachments.readBytes(attachment, options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES)).toString("base64"),
                         });
                     }
                     catch {

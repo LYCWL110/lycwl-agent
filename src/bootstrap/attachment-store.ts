@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
 import {
-  classifySensitiveRead,
-  resolveWorkspacePath,
-} from "../services/permission/workspace-path.ts";
+  CheckedFileError,
+  openCheckedFile,
+  readCheckedBytes,
+  sameFileVersion,
+} from "../services/files/checked-file.ts";
 import type {
   WebAttachmentService,
   WebAttachmentStreamUpload,
@@ -51,6 +52,33 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
   const quotaBytes = options.quotaBytes ?? DEFAULT_QUOTA_BYTES;
   const ttlMs = options.ttlMs ?? DEFAULT_ATTACHMENT_TTL_MS;
   const now = options.now ?? Date.now;
+  const inspectedFiles = new WeakMap<
+    Attachment,
+    Awaited<ReturnType<typeof openCheckedFile>>["info"]
+  >();
+
+  async function openAttachment(requested: string, allowOutside = false) {
+    try {
+      return await openCheckedFile(
+        options.workspaceRoot,
+        requested,
+        MAX_PATH_ATTACHMENT_BYTES,
+        allowOutside,
+      );
+    } catch (error) {
+      if (!(error instanceof CheckedFileError)) throw error;
+      if (error.code === "file_too_large")
+        throw new AttachmentError("attachment_too_large", "attachment exceeds 256 MiB");
+      if (
+        error.code === "outside_workspace" ||
+        error.code === "not_found" ||
+        error.code === "not_a_file" ||
+        error.code === "symbolic_link"
+      )
+        throw new AttachmentError(error.code, error.message);
+      throw new AttachmentError("invalid_path", error.message);
+    }
+  }
 
   function managedAttachment(
     name: string,
@@ -152,25 +180,9 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
 
     async importCopy(requestedPath: string, sessionId: string): Promise<Attachment> {
       const absolute = path.resolve(expandHome(requestedPath));
-      if (classifySensitiveRead({ absolutePath: absolute, isDirectory: false }) !== null)
-        throw new AttachmentError("invalid_path", "sensitive paths cannot be attachments");
-      let info: Awaited<ReturnType<typeof lstat>>;
-      try {
-        info = await lstat(absolute);
-      } catch (error) {
-        const code =
-          typeof error === "object" && error !== null && "code" in error ? error.code : null;
-        if (code === "ENOENT")
-          throw new AttachmentError("not_found", "attachment path does not exist");
-        throw new AttachmentError("invalid_path", "attachment path could not be inspected");
-      }
-      if (info.isSymbolicLink())
-        throw new AttachmentError("symbolic_link", "symbolic links cannot be attachments");
-      if (!info.isFile()) throw new AttachmentError("not_a_file", "attachment path is not a file");
-      if (info.size > MAX_PATH_ATTACHMENT_BYTES)
-        throw new AttachmentError("attachment_too_large", "attachment exceeds 256 MiB");
+      const { handle } = await openAttachment(absolute, true);
       const name = path.basename(absolute);
-      const stream = createReadStream(absolute);
+      const stream = handle.createReadStream({ autoClose: false });
       try {
         return await writeManagedStream(
           { name, mediaType: mediaTypeOf(name), stream },
@@ -178,53 +190,50 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
           MAX_PATH_ATTACHMENT_BYTES,
           "user",
         );
-      } catch (error) {
+      } finally {
         stream.destroy();
-        throw error;
+        await handle.close();
       }
     },
 
     async fromPath(requestedPath: string, sessionId: string): Promise<Attachment> {
-      const resolved = resolveWorkspacePath(options.workspaceRoot, requestedPath);
-      if (!resolved.ok) throw new AttachmentError("invalid_path", "attachment path is invalid");
-      if (!resolved.value.withinWorkspace)
-        throw new AttachmentError("outside_workspace", "attachment path is outside the workspace");
-      if (
-        classifySensitiveRead({
-          absolutePath: resolved.value.absolutePath,
-          isDirectory: false,
-        }) !== null
-      )
-        throw new AttachmentError("invalid_path", "sensitive paths cannot be attachments");
-      let info: Awaited<ReturnType<typeof lstat>>;
-      try {
-        info = await lstat(resolved.value.absolutePath);
-      } catch (error) {
-        const code =
-          typeof error === "object" && error !== null && "code" in error ? error.code : null;
-        if (code === "ENOENT")
-          throw new AttachmentError("not_found", "attachment path does not exist");
-        throw new AttachmentError("invalid_path", "attachment path could not be inspected");
-      }
-      if (info.isSymbolicLink())
-        throw new AttachmentError("symbolic_link", "symbolic links cannot be attachments");
-      if (!info.isFile()) throw new AttachmentError("not_a_file", "attachment path is not a file");
-      if (info.size > MAX_PATH_ATTACHMENT_BYTES)
-        throw new AttachmentError("attachment_too_large", "attachment exceeds 256 MiB");
-      const name = path.basename(resolved.value.absolutePath);
+      const { handle, absolutePath, info } = await openAttachment(requestedPath);
+      await handle.close();
+      const name = path.basename(absolutePath);
       const mediaType = mediaTypeOf(name);
-      return {
+      const attachment: Attachment = {
         id: randomUUID(),
         name,
-        path: resolved.value.absolutePath,
+        path: absolutePath,
         mediaType,
-        bytes: info.size,
+        bytes: Number(info.size),
         kind: attachmentKindOf(name, mediaType),
         source: "user",
         sessionId,
         createdAt: new Date().toISOString(),
         ownership: "original",
       };
+      inspectedFiles.set(attachment, info);
+      return attachment;
+    },
+
+    async readBytes(attachment, maxBytes) {
+      const inspected = inspectedFiles.get(attachment);
+      if (inspected === undefined)
+        throw new AttachmentError("invalid_path", "attachment was not inspected");
+      try {
+        const file = await openCheckedFile(options.workspaceRoot, attachment.path, maxBytes);
+        try {
+          if (!sameFileVersion(inspected, file.info)) throw new CheckedFileError("file_changed");
+          return await readCheckedBytes(file);
+        } finally {
+          await file.handle.close();
+        }
+      } catch (error) {
+        if (error instanceof CheckedFileError && error.code === "file_too_large")
+          throw new AttachmentError("attachment_too_large", error.message);
+        throw error;
+      }
     },
   };
 }

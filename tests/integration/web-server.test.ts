@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { createAttachmentStore } from "../../src/bootstrap/attachment-store.ts";
 import type { CapabilityCatalog } from "../../src/domain/attachment/capabilities.ts";
 import type { TuiViewState } from "../../src/tui/view-model.ts";
 import type {
@@ -106,6 +107,7 @@ function fakeAttachments(overrides: Partial<WebAttachmentService> = {}): WebAtta
       bytes: 1,
       kind: "text",
     }),
+    readBytes: async () => Buffer.from("preview"),
     ...overrides,
   };
 }
@@ -951,14 +953,6 @@ describe("web server: configuration and model discovery", () => {
     const file = path.join(root, "preview.txt");
     await writeFile(file, "preview", "utf8");
     try {
-      const attachment: WebAttachment = {
-        id: "attachment-1",
-        name: "preview.txt",
-        path: file,
-        mediaType: "text/plain",
-        bytes: 7,
-        kind: "text",
-      };
       await withFixture(
         async ({ baseUrl }) => {
           const result = await request(
@@ -970,10 +964,49 @@ describe("web server: configuration and model discovery", () => {
           assert.equal(result.text, "preview");
           assert.match(result.headers.get("content-type") ?? "", /^text\/plain/u);
         },
-        { attachments: fakeAttachments({ fromPath: async () => attachment }) },
+        { attachments: createAttachmentStore({ workspaceRoot: root }) },
       );
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("checks the preview target again after resolving its attachment metadata", async () => {
+    const base = await mkdtemp(path.join(tmpdir(), "lycwl-preview-change-"));
+    try {
+      const root = path.join(base, "workspace");
+      const folder = path.join(root, "docs");
+      const outside = path.join(base, "outside");
+      await mkdir(folder, { recursive: true });
+      await mkdir(outside);
+      await writeFile(path.join(folder, "preview.txt"), "original");
+      await writeFile(path.join(outside, "preview.txt"), "must not be disclosed");
+      const store = createAttachmentStore({ workspaceRoot: root });
+      await withFixture(
+        async ({ baseUrl }) => {
+          const result = await request(
+            baseUrl,
+            "GET",
+            "/api/attachments/content?path=docs%2Fpreview.txt",
+          );
+          assert.equal(result.status, 400);
+          assert.equal(asRecord(result.body, "attachment error")["code"], "symbolic_link");
+          assert.doesNotMatch(result.text, /must not be disclosed/u);
+        },
+        {
+          attachments: {
+            ...store,
+            fromPath: async (requested, sessionId) => {
+              const attachment = await store.fromPath(requested, sessionId);
+              await rename(folder, path.join(root, "old-docs"));
+              await symlink(outside, folder, "junction");
+              return attachment;
+            },
+          },
+        },
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
     }
   });
 

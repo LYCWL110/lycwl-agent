@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadModelsDevCatalog } from "../adapters/network/models-dev-catalog.ts";
 import { createSnapshotStore } from "../adapters/persistence/snapshot-store.ts";
@@ -551,7 +551,9 @@ async function startSession(): Promise<void> {
             documents.push({
               name: attachment.name,
               mediaType: "application/pdf",
-              base64: (await readFile(attachment.path)).toString("base64"),
+              base64: (
+                await store.readBytes(attachment, attachmentLimits.nativePdfMaxBytes)
+              ).toString("base64"),
             });
           } catch {
             // The path block remains; read_pdf can handle it on demand.

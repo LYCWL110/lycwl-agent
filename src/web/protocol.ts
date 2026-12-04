@@ -157,6 +157,8 @@ export type WebAttachmentResponse =
 export type WebAttachmentService = Readonly<{
   upload: (request: WebAttachmentUpload, sessionId: string) => Promise<WebAttachment>;
   fromPath: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
+  /** Read the same file version returned by `fromPath`. */
+  readBytes: (attachment: WebAttachment, maxBytes: number) => Promise<Buffer>;
   /** Copy an explicitly approved external path into managed storage. */
   importCopy?: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
   /** Optional streaming path; falls back to `upload` with a buffered body. */

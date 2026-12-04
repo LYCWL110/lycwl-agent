@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { classifySensitiveRead, resolveWorkspacePath, } from "../../services/permission/workspace-path.js";
+import { CheckedFileError, readCheckedFile } from "../../services/files/checked-file.js";
 import { extractPdfText } from "./pdf-js.js";
 const OUTPUT_MAX_CHARS = 20_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -28,46 +28,37 @@ export function createReadPdfTool(dependencies) {
                 return { status: "failed", safeCode: parsed.code, text: null };
             if (request.signal?.aborted)
                 return { status: "failed", safeCode: "tool_cancelled", text: null };
-            const resolved = resolveWorkspacePath(dependencies.workspaceRoot, parsed.value.path);
-            if (!resolved.ok)
-                return { status: "failed", safeCode: resolved.code, text: null };
-            if (!resolved.value.withinWorkspace)
-                return { status: "failed", safeCode: "outside_workspace", text: null };
-            if (classifySensitiveRead({ absolutePath: resolved.value.absolutePath, isDirectory: false }))
-                return { status: "failed", safeCode: "sensitive_path", text: null };
-            let info;
+            let file;
             try {
-                info = await lstat(resolved.value.absolutePath);
+                file = await readCheckedFile(dependencies.workspaceRoot, parsed.value.path, MAX_PDF_BYTES);
             }
             catch (error) {
-                const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+                const code = error instanceof CheckedFileError ? error.code : "pdf_read_failed";
                 return {
                     status: "failed",
-                    safeCode: code === "ENOENT" ? "not_found" : "invalid_path",
+                    safeCode: code === "file_too_large" ? "pdf_too_large" : code,
                     text: null,
                 };
             }
-            if (info.isSymbolicLink())
-                return { status: "failed", safeCode: "symbolic_link", text: null };
-            if (!info.isFile())
-                return { status: "failed", safeCode: "not_a_file", text: null };
-            if (info.size > MAX_PDF_BYTES)
-                return { status: "failed", safeCode: "pdf_too_large", text: null };
-            let jsPdf = null;
+            let jsPdf;
             const loadJsPdf = () => {
-                if (jsPdf === null)
-                    jsPdf = readFile(resolved.value.absolutePath)
-                        .then((bytes) => extractPdfText(bytes))
-                        .catch(() => null);
+                if (jsPdf === undefined) {
+                    try {
+                        jsPdf = extractPdfText(file.bytes);
+                    }
+                    catch {
+                        jsPdf = null;
+                    }
+                }
                 return jsPdf;
             };
-            const pages = await readPageCount(resolved.value.absolutePath, run, loadJsPdf);
+            const pages = await readPageCount(file.bytes, run, loadJsPdf);
             if (parsed.value.info === true) {
                 return {
                     status: "succeeded",
                     text: [
-                        `read_pdf: ${resolved.value.absolutePath}`,
-                        `bytes ${info.size}`,
+                        `read_pdf: ${file.absolutePath}`,
+                        `bytes ${file.bytes.byteLength}`,
                         `pages ${pages ?? "unknown"}`,
                     ].join("\n"),
                 };
@@ -81,13 +72,13 @@ export function createReadPdfTool(dependencies) {
                 "-layout",
                 "-enc",
                 "UTF-8",
-                resolved.value.absolutePath,
+                "-",
                 "-",
             ];
             let text = null;
             let failureCode = "pdf_extract_failed";
             try {
-                const result = await run("pdftotext", args);
+                const result = await run("pdftotext", args, file.bytes);
                 if (result.code === 0) {
                     text = result.stdout.trim();
                 }
@@ -103,7 +94,7 @@ export function createReadPdfTool(dependencies) {
                 failureCode = code === "ENOENT" ? "pdf_tool_unavailable" : "pdf_extract_failed";
             }
             if (text === null) {
-                const parsedPdf = await loadJsPdf();
+                const parsedPdf = loadJsPdf();
                 if (parsedPdf !== null)
                     text = jsTextForRange(parsedPdf, range);
             }
@@ -125,7 +116,7 @@ export function createReadPdfTool(dependencies) {
                 const last = Math.min(requestedLast, first + MAX_OCR_PAGES - 1);
                 ocrLimited = last < requestedLast;
                 try {
-                    text = (await ocr(resolved.value.absolutePath, first, last)).trim();
+                    text = (await ocr(file.bytes, first, last)).trim();
                     ocrUsed = true;
                 }
                 catch (error) {
@@ -150,12 +141,12 @@ export function createReadPdfTool(dependencies) {
             return {
                 status: "succeeded",
                 text: [
-                    `read_pdf: ${resolved.value.absolutePath}`,
+                    `read_pdf: ${file.absolutePath}`,
                     `pages ${range.first ?? 1}-${range.last ?? pages ?? "end"} of ${pages ?? "unknown"}`,
                     ...(ocrUsed
                         ? [`method ocr${ocrLimited ? ` (limited to ${MAX_OCR_PAGES} pages per call)` : ""}`]
                         : []),
-                    `bytes ${info.size}`,
+                    `bytes ${file.bytes.byteLength}`,
                     bounded,
                 ].join("\n"),
             };
@@ -202,9 +193,9 @@ function parsePageRange(raw, pages) {
         return { ok: false, code: "pages_out_of_range" };
     return { ok: true, first, last };
 }
-async function readPageCount(file, run, loadJsPdf) {
+async function readPageCount(input, run, loadJsPdf) {
     try {
-        const result = await run("pdfinfo", [file]);
+        const result = await run("pdfinfo", ["-"], input);
         if (result.code === 0) {
             const match = /^Pages:\s+(\d+)\s*$/m.exec(result.stdout);
             if (match !== null) {
@@ -217,7 +208,7 @@ async function readPageCount(file, run, loadJsPdf) {
     catch {
         // Fall through to the built-in parser.
     }
-    const parsed = await loadJsPdf();
+    const parsed = loadJsPdf();
     return parsed?.pageCount ?? null;
 }
 function jsTextForRange(parsed, range) {
@@ -228,9 +219,9 @@ function jsTextForRange(parsed, range) {
         .join("\n\n")
         .trim();
 }
-function runPdfCommand(command, args) {
+function runPdfCommand(command, args, input) {
     return new Promise((resolve, reject) => {
-        execFile(command, [...args], { encoding: "utf8", timeout: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+        const child = execFile(command, [...args], { encoding: "utf8", timeout: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
             if (error !== null) {
                 if ("code" in error && typeof error.code === "number") {
                     resolve({ code: error.code, stdout, stderr });
@@ -241,13 +232,17 @@ function runPdfCommand(command, args) {
             }
             resolve({ code: 0, stdout, stderr });
         });
+        // The parser may exit before consuming stdin. Its exit status is authoritative.
+        child.stdin?.on("error", () => undefined).end(input);
     });
 }
 /** Render the selected pages with pdftoppm and OCR each with tesseract. */
-async function runPdfOcr(file, first, last) {
+async function runPdfOcr(input, first, last) {
     const directory = await mkdtemp(path.join(tmpdir(), "lycwl-ocr-"));
     const language = process.env["LYCWL_OCR_LANG"]?.trim() ?? "";
     try {
+        const snapshot = path.join(directory, "input.pdf");
+        await writeFile(snapshot, input, { flag: "wx", mode: 0o600 });
         const pages = [];
         for (let page = first; page <= last; page += 1) {
             const prefix = path.join(directory, `page-${page}`);
@@ -260,7 +255,7 @@ async function runPdfOcr(file, first, last) {
                 "-l",
                 String(page),
                 "-singlefile",
-                file,
+                snapshot,
                 prefix,
             ]);
             pages.push(await execPdfCommand("tesseract", [
@@ -276,14 +271,9 @@ async function runPdfOcr(file, first, last) {
         await rm(directory, { recursive: true, force: true }).catch(() => undefined);
     }
 }
-function execPdfCommand(command, args) {
-    return new Promise((resolve, reject) => {
-        execFile(command, [...args], { encoding: "utf8", timeout: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-            if (error === null) {
-                resolve(stdout);
-                return;
-            }
-            reject(error);
-        });
-    });
+async function execPdfCommand(command, args) {
+    const result = await runPdfCommand(command, args);
+    if (result.code !== 0)
+        throw new Error(`${command} failed`);
+    return result.stdout;
 }
