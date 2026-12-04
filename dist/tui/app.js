@@ -296,6 +296,7 @@ export function App(props) {
         const mentions = extractMentionPaths(trimmed);
         const version = attachmentDraftVersion.current;
         const mentioned = [];
+        const mentionedFolders = [];
         let sendText = trimmed;
         if (mentions.length > 0) {
             for (const requested of mentions) {
@@ -307,10 +308,18 @@ export function App(props) {
                     setEditor({ value: text, cursor: characters(text).length });
                     return;
                 }
+                if (result.attachment.kind === "folder") {
+                    mentionedFolders.push(result.attachment.path);
+                    continue;
+                }
                 if (!attachedFiles.some((draftFile) => draftFile.attachment.path === result.attachment.path))
                     mentioned.push(result.attachment);
             }
             sendText = removeMentionPaths(trimmed);
+            if (mentionedFolders.length > 0)
+                sendText = [sendText, ...mentionedFolders.map((path) => quoteShellPath(path))]
+                    .filter((part) => part.length > 0)
+                    .join(" ");
         }
         const localCommand = /^\/[a-z]+(?:\s|$)/iu.test(trimmed) && !/^\/skill(?:\s|$)/iu.test(trimmed);
         const images = localCommand ? [] : pastedImages;
