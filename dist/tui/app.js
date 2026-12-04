@@ -2,7 +2,7 @@ import { Box, Text, useInput, usePaste } from "ink";
 import { createElement, useMemo, useRef, useState } from "react";
 import { attachmentKindOf, mediaTypeOf, renderAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
-import { dragDropPath, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
+import { dragDropPaths, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
 import { Brand, cellWidth, clipText, colorProps, useViewport, wrapText, } from "./chrome.js";
 import { CommandMenu } from "./command-menu.js";
 import { CredentialScreen } from "./credential-screen.js";
@@ -11,6 +11,7 @@ import { LocalPanel } from "./local-panel.js";
 import { McpPanel } from "./mcp-panel.js";
 import { MemoryPanel } from "./memory-panel.js";
 import { colorFor, detectCapabilities } from "./palette.js";
+import { expandPastedBlocks, pasteLabel, shouldFoldPaste, } from "./paste-blocks.js";
 import { SessionList } from "./session-list.js";
 import { useTerminalWheel } from "./terminal-wheel.js";
 import { characters, editText } from "./text-edit.js";
@@ -105,6 +106,7 @@ export function App(props) {
         : approvalDefault;
     const approvalChoice = canApprove ? selectedApproval : "deny";
     const [draftAttachments, setDraftAttachments] = useState([]);
+    const [pastedBlocks, setPastedBlocks] = useState([]);
     const attachmentDraftVersion = useRef(0);
     const attachedFiles = useMemo(() => draftAttachments.filter((entry) => entry.attachment !== undefined), [draftAttachments]);
     const attachmentPlan = useMemo(() => props.planAttachments?.(attachedFiles.map((entry) => entry.attachment)), [attachedFiles, props.planAttachments]);
@@ -189,6 +191,15 @@ export function App(props) {
         const result = await props.onAttachPath(requested);
         return result.ok ? { attachment: result.attachment } : { message: result.message };
     }
+    function insertPastedText(text) {
+        if (!shouldFoldPaste(text)) {
+            setEditor((current) => editText(current, text, {}));
+            return;
+        }
+        const block = { label: pasteLabel(text), text };
+        setPastedBlocks((current) => [...current, block]);
+        setEditor((current) => editText(current, block.label, {}));
+    }
     async function attachPath(requested) {
         const version = attachmentDraftVersion.current;
         const result = await resolveAttachment(requested);
@@ -220,7 +231,8 @@ export function App(props) {
                 .catch(() => setImageNotice("attachment cleanup failed"));
     }
     async function submit(text) {
-        const trimmed = text.trim();
+        const expanded = expandPastedBlocks(text, pastedBlocks);
+        const trimmed = expanded.trim();
         const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
         if (attach !== null) {
             const requested = stripQuotes(attach[1]?.trim() ?? "");
@@ -300,6 +312,9 @@ export function App(props) {
                 discardAttachments(draftAttachments);
             }
         }
+        else {
+            setPastedBlocks([]);
+        }
     }
     useInput((input, key) => {
         if (view.localPanel != null)
@@ -365,8 +380,37 @@ export function App(props) {
                     setImageNotice(null);
                     return;
                 }
+                if (result.kind === "files") {
+                    const entries = [];
+                    for (const attachment of result.attachments) {
+                        try {
+                            const draftRef = props.trackAttachment?.(attachment);
+                            entries.push({ attachment, ...(draftRef === undefined ? {} : { draftRef }) });
+                        }
+                        catch {
+                            // Skip a file that disappeared between the clipboard read and here.
+                        }
+                    }
+                    if (version !== attachmentDraftVersion.current) {
+                        discardAttachments(entries);
+                        return;
+                    }
+                    if (entries.length === 0) {
+                        setImageNotice("clipboard files could not be attached");
+                        return;
+                    }
+                    setDraftAttachments((current) => [...current, ...entries]);
+                    setImageNotice(entries.length === 1
+                        ? `attached ${entries[0]?.attachment?.name ?? "clipboard file"}`
+                        : `attached ${entries.length} clipboard files`);
+                    return;
+                }
                 if (version !== attachmentDraftVersion.current)
                     return;
+                if (result.kind === "text") {
+                    insertPastedText(result.text);
+                    return;
+                }
                 if (result.kind === "too_large") {
                     setImageNotice("pasted image is too large");
                     return;
@@ -460,15 +504,16 @@ export function App(props) {
         if (view.localPanel != null || approvalKey !== null)
             return;
         if (view.pendingQuestion === null) {
-            const dropped = dragDropPath(text);
+            const dropped = dragDropPaths(text);
             if (dropped !== null) {
-                void attachPath(dropped);
+                for (const path of dropped)
+                    void attachPath(path);
                 return;
             }
         }
         setCommandIndex(0);
         setDismissedCommands(false);
-        setEditor((current) => editText(current, text, {}));
+        insertPastedText(text);
     });
     useTerminalWheel((event) => {
         if (view.localPanel != null)

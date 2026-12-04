@@ -1014,6 +1014,24 @@ describe("web server: configuration and model discovery", () => {
     }
   });
 
+  it("rejects more than ten attachments", async () => {
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const result = await request(baseUrl, "POST", "/api/message", {
+          payload: {
+            text: "too many",
+            attachments: Array.from({ length: 11 }, (_, index) => ({
+              path: `/workspace/${index}.txt`,
+            })),
+          },
+        });
+        assert.equal(result.status, 400);
+        assert.equal(controller.calls.submit.length, 0);
+      },
+      { attachments: fakeAttachments() },
+    );
+  });
+
   it("adds attachment paths to the submitted task", async () => {
     const attachment: WebAttachment = {
       id: "attachment-1",

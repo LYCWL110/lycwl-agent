@@ -436,21 +436,48 @@ async function startSession() {
     }), {
         ...(chosen.kind === "real" ? { modelLabel: chosen.config.model } : {}),
         readClipboardImage: async () => {
+            const files = await (clipboardReader.readFiles?.() ?? Promise.resolve([])).catch(() => []);
+            if (files.length > 0) {
+                const attachments = [];
+                for (const file of files) {
+                    try {
+                        attachments.push(await attachmentStore.fromPath(file, attachmentSessionId));
+                    }
+                    catch (error) {
+                        if (error.code !== "outside_workspace")
+                            continue;
+                        try {
+                            attachments.push(await attachmentStore.importCopy(file, attachmentSessionId));
+                        }
+                        catch {
+                            // A folder or a file that disappeared is skipped.
+                        }
+                    }
+                }
+                if (attachments.length > 0)
+                    return { kind: "files", attachments };
+            }
             const result = await clipboardReader.readImage();
-            if (result.kind !== "image")
+            if (result.kind === "image") {
+                try {
+                    const extension = result.image.mediaType.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+                    const attachment = await attachmentStore.upload({
+                        name: `clipboard-${crypto.randomUUID()}.${extension}`,
+                        mediaType: result.image.mediaType,
+                        base64: result.image.base64,
+                    }, attachmentSessionId);
+                    return { ...result, attachment };
+                }
+                catch {
+                    return { kind: "unavailable" };
+                }
+            }
+            if (result.kind === "too_large")
                 return result;
-            try {
-                const extension = result.image.mediaType.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
-                const attachment = await attachmentStore.upload({
-                    name: `clipboard-${crypto.randomUUID()}.${extension}`,
-                    mediaType: result.image.mediaType,
-                    base64: result.image.base64,
-                }, attachmentSessionId);
-                return { ...result, attachment };
-            }
-            catch {
-                return { kind: "unavailable" };
-            }
+            const text = await (clipboardReader.readText?.() ?? Promise.resolve(null)).catch(() => null);
+            if (text !== null && text.length > 0)
+                return { kind: "text", text };
+            return result;
         },
         onAttachPath: async (requested) => {
             try {

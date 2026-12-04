@@ -72,7 +72,10 @@ const DELIVERY_REASONS = {
   unknown: "模型能力未知",
   unconfigured: "尚未配置模型",
 };
-const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
+const PASTE_BLOCK_LINES = 10;
+const PASTE_BLOCK_CHARS = 800;
 
 const USER_STATUS_LABELS = {
   queued: "已排队",
@@ -164,6 +167,7 @@ const state = {
   connected: false,
   sending: false,
   attachments: [],
+  pastedBlocks: [],
   shutdown: false,
   theme: "blue",
 };
@@ -574,6 +578,7 @@ function applySnapshot(next) {
 
   if (previousSessionId !== null && next.sessionId !== previousSessionId) {
     state.attachments = [];
+    state.pastedBlocks = [];
     attachKey = "";
     questionState = { questionId: "", version: -1, selected: new Set() };
     pendingScroll = true;
@@ -1715,6 +1720,48 @@ function openAttachmentPreview(attachment) {
 
 // --------------------------- composer actions ------------------------------
 
+function pasteLineCount(text) {
+  const trimmed = String(text).replace(/\r\n?/gu, "\n").replace(/\n+$/u, "");
+  return trimmed.length === 0 ? 0 : trimmed.split("\n").length;
+}
+
+function shouldFoldPaste(text) {
+  return pasteLineCount(text) > PASTE_BLOCK_LINES || String(text).length > PASTE_BLOCK_CHARS;
+}
+
+function pasteLabel(text) {
+  return `[已粘贴 ${pasteLineCount(text)} 行]`;
+}
+
+function expandPastedBlocks(text, blocks) {
+  if (blocks.length === 0) return text;
+  let out = "";
+  let at = 0;
+  for (const block of blocks) {
+    const found = text.indexOf(block.label, at);
+    if (found < 0) continue;
+    out += text.slice(at, found);
+    out += block.text;
+    at = found + block.label.length;
+  }
+  return out + text.slice(at);
+}
+
+function insertPastedText(text) {
+  const input = dom.composerInput;
+  if (!shouldFoldPaste(text)) {
+    const start = input.selectionStart ?? input.value.length;
+    input.setRangeText(text, start, input.selectionEnd ?? start, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  const block = { label: pasteLabel(text), text };
+  state.pastedBlocks.push(block);
+  const start = input.selectionStart ?? input.value.length;
+  input.setRangeText(block.label, start, input.selectionEnd ?? start, "end");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 function autoGrowComposer() {
   const input = dom.composerInput;
   input.style.height = "auto";
@@ -1729,8 +1776,9 @@ async function handleSend() {
     return;
   }
 
-  const text = dom.composerInput.value.trim();
-  if (text.startsWith("/")) {
+  const rawText = dom.composerInput.value.trim();
+  const text = expandPastedBlocks(rawText, state.pastedBlocks);
+  if (rawText.startsWith("/")) {
     dom.composerInput.value = "";
     autoGrowComposer();
     await handleSlashCommand(text);
@@ -1758,6 +1806,7 @@ async function handleSend() {
   if (snapshot?.sessionId !== state.snapshot?.sessionId) return;
 
   dom.composerInput.value = "";
+  state.pastedBlocks = [];
   state.attachments = state.attachments.filter((entry) => !submittedAttachments.includes(entry));
   autoGrowComposer();
   void refreshAttachmentDelivery();
@@ -1790,6 +1839,10 @@ async function addFiles(fileList) {
   const sessionId = state.snapshot?.sessionId;
   const files = [...fileList];
   for (const file of files) {
+    if (state.attachments.length >= MAX_ATTACHMENTS) {
+      showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件。`, "warn");
+      break;
+    }
     if (file.size > MAX_FILE_BYTES) {
       showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
       continue;
@@ -1861,6 +1914,11 @@ function openPathAttachmentModal() {
       const requested = input.value.trim();
       if (requested.length === 0) {
         status.textContent = "请输入路径。";
+        status.dataset.error = "true";
+        return;
+      }
+      if (state.attachments.length >= MAX_ATTACHMENTS) {
+        status.textContent = `最多添加 ${MAX_ATTACHMENTS} 个附件。`;
         status.dataset.error = "true";
         return;
       }
@@ -2650,14 +2708,31 @@ function wireEvents() {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void handleSend();
+      return;
+    }
+    if (
+      event.key === "Backspace" &&
+      event.isComposing !== true &&
+      dom.composerInput.selectionStart === 0 &&
+      state.attachments.length > 0
+    ) {
+      event.preventDefault();
+      removeDraftAttachments([state.attachments[state.attachments.length - 1]]);
     }
   });
   dom.composerInput.addEventListener("input", autoGrowComposer);
   dom.composerInput.addEventListener("paste", (event) => {
-    const files = event.clipboardData === null ? [] : [...event.clipboardData.files];
-    if (files.length === 0) return;
+    const data = event.clipboardData;
+    const files = data === null ? [] : [...data.files];
+    if (files.length > 0) {
+      event.preventDefault();
+      void addFiles(files);
+      return;
+    }
+    const text = data === null ? "" : data.getData("text/plain");
+    if (text.length === 0 || !shouldFoldPaste(text)) return;
     event.preventDefault();
-    void addFiles(files);
+    insertPastedText(text);
   });
 
   dom.attachBtn.addEventListener("click", () => dom.imageInput.click());

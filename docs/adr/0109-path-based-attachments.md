@@ -23,11 +23,18 @@ still store the uploaded bytes and hand the model a real path to that copy.
   one; `@path` mentions attach a path in the same send. The original file is
   never copied or deleted. Clipboard images are saved as managed copies so they
   retain a path; if the current model lacks image input, only that path is sent.
-- A terminal drop arrives as a paste; a `file:` URI or a single quoted path is
-  attached automatically through the same validator.
+- A terminal drop arrives as a paste; one path per line, shell-quoted paths and
+  `file:` URIs are attached automatically through the same validator. Several
+  dropped files are handled in one paste.
+- Pasted text longer than 10 lines or 800 characters folds to a
+  `[pasted N line(s)]` placeholder and is restored when the message is sent.
+  `Ctrl+V` reads clipboard files and plain text as well as images; copied files
+  outside the workspace are imported as managed copies.
 - Web uploads bytes to `<workspace>/.lycwl/attachments/<session>/` and references
-  that copy. The folder button accepts an existing workspace path. The `.lycwl`
-  directory is gitignored.
+  that copy. The folder button accepts an existing workspace path. A session
+  accepts at most 10 attachments of 20 MiB each; Backspace at the start of the
+  input removes the last attachment. Long pasted text uses the same placeholder
+  rule. The `.lycwl` directory is gitignored.
 - Before submission the server revalidates every path: workspace containment,
   regular file, no symbolic link, size limit. The managed `.lycwl` and
   `attachments` directories are checked with `lstat`/`realpath` and must remain

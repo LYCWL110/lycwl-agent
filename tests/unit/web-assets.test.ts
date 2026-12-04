@@ -26,11 +26,11 @@ it("removes only the selected Web attachment from the outgoing body, even with i
   await runInContext(
     `
     ${functions}
-    const state = { snapshot: null, attachments: [] };
+    const state = { snapshot: null, attachments: [], pastedBlocks: [] };
     const API = { message: "/api/message", attachments: "/api/attachments" };
     const IMAGE_TYPES = new Set(["image/png"]), MAX_FILE_BYTES = 16;
     let attachKey = "", pendingScroll = false;
-    const renderComposer = () => {}, deliveryTitle = () => "", deliveryBadge = () => "", autoGrowComposer = () => {};
+    const renderComposer = () => {}, deliveryTitle = () => "", deliveryBadge = () => "", autoGrowComposer = () => {}, expandPastedBlocks = (text) => text;
     const el = () => ({ children: [], append(item) { this.children.push(item); },
       replaceChildren() { this.children = []; }, setAttribute() {},
       addEventListener(_event, cb) { this.click = cb; } });
@@ -198,4 +198,28 @@ describe("createAssetSource: path traversal", () => {
     // Sanity: the path really does point at a readable file outside the root.
     assert.match(await readFile(secret, "utf8"), /TOP-SECRET/u);
   });
+});
+
+it("folds long pasted text and restores it in order", async () => {
+  const script = await readFile(new URL("../../src/web/static/app.js", import.meta.url), "utf8");
+  const start = script.indexOf("function pasteLineCount(");
+  const end = script.indexOf("function insertPastedText(");
+  const context = createContext({});
+  const result = await runInContext(
+    `const PASTE_BLOCK_LINES = 10, PASTE_BLOCK_CHARS = 800;
+    ${script.slice(start, end)}
+    const lines = Array.from({ length: 11 }, (_, i) => "line " + (i + 1)).join("\\n");
+    const blocks = [{ label: pasteLabel(lines), text: lines }];
+    ({
+      fold: shouldFoldPaste(lines),
+      label: pasteLabel(lines),
+      expanded: expandPastedBlocks("read " + blocks[0].label, blocks),
+      short: shouldFoldPaste("short"),
+    });`,
+    context,
+  );
+  assert.equal(result.fold, true);
+  assert.equal(result.label, "[已粘贴 11 行]");
+  assert.match(result.expanded, /read line 1\nline 2/u);
+  assert.equal(result.short, false);
 });

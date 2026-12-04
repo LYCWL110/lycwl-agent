@@ -148,6 +148,87 @@ describe("clipboard attachment removal", () => {
     });
   }
 
+  it("folds long pasted text into a block and expands it on send", async () => {
+    const submissions: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        capabilities: MONO,
+        viewport: { columns: 100, rows: 24 },
+        onSubmit: (text) => {
+          submissions.push(text);
+        },
+      }),
+    );
+    try {
+      const lines = Array.from({ length: 11 }, (_, index) => `line ${index + 1}`).join("\n");
+      await press(instance.stdin, `\u001b[200~${lines}\u001b[201~`);
+      expect(instance.lastFrame()).toContain("[pasted 11 line(s)]");
+      await press(instance.stdin, "summarize");
+      await press(instance.stdin, "\r");
+      expect(submissions).toHaveLength(1);
+      expect(submissions[0]).toContain(lines);
+      expect(submissions[0]).toContain("summarize");
+      expect(submissions[0]).not.toContain("[pasted 11 line(s)]");
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("attaches files read from the clipboard and pastes clipboard text", async () => {
+    let mode: "files" | "text" = "files";
+    const submissions: { text: string; paths?: readonly string[] }[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        capabilities: MONO,
+        viewport: { columns: 100, rows: 24 },
+        onPasteImage: async () =>
+          mode === "files"
+            ? {
+                kind: "files" as const,
+                attachments: [
+                  {
+                    id: "a1",
+                    name: "a.txt",
+                    path: "/workspace/a.txt",
+                    mediaType: "text/plain",
+                    bytes: 1,
+                    kind: "text" as const,
+                  },
+                  {
+                    id: "a2",
+                    name: "b.txt",
+                    path: "/workspace/b.txt",
+                    mediaType: "text/plain",
+                    bytes: 1,
+                    kind: "text" as const,
+                  },
+                ],
+              }
+            : { kind: "text" as const, text: "pasted from clipboard" },
+        onSubmit: (text, _images, paths) => {
+          submissions.push({ text, ...(paths === undefined ? {} : { paths }) });
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u0016");
+      expect(instance.lastFrame()).toMatch(/\[file\s+×2/u);
+      await press(instance.stdin, "go");
+      await press(instance.stdin, "\r");
+      expect(submissions[0]?.paths).toEqual(["/workspace/a.txt", "/workspace/b.txt"]);
+      mode = "text";
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "\r");
+      expect(submissions[1]?.text).toContain("pasted from clipboard");
+    } finally {
+      instance.unmount();
+    }
+  });
+
   it("keeps /detach indices aligned with path attachments when a clipboard image has no path", async () => {
     const submissions: { text: string; paths: readonly string[] | undefined }[] = [];
     const instance = render(

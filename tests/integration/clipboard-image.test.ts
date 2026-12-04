@@ -95,6 +95,18 @@ describe("clipboard image reader", () => {
     assert.equal(timeout, CLIPBOARD_TIMEOUT_MS);
   });
 
+  it("reads paths copied in a file manager", async () => {
+    const result = await reader(
+      "C:\\Users\\me\\a.txt\r\nC:\\Users\\me\\b c.txt\r\n",
+    ).reader.readFiles?.();
+    assert.deepEqual(result, ["C:\\Users\\me\\a.txt", "C:\\Users\\me\\b c.txt"]);
+  });
+
+  it("reads plain text without trimming its content", async () => {
+    const result = await reader("first line\nsecond line\n").reader.readText?.();
+    assert.equal(result, "first line\nsecond line\n");
+  });
+
   it("keeps the size limit at five mebibytes", () => {
     assert.equal(MAX_IMAGE_BYTES, 5 * 1024 * 1024);
   });

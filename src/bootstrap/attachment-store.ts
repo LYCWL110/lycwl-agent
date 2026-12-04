@@ -18,7 +18,7 @@ import type {
   WebAttachmentUpload,
 } from "../web/protocol.ts";
 
-const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
 const MAX_TRACKED_DRAFT_REFS = 4096;
 export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -230,7 +230,7 @@ export function createAttachmentStore(options: AttachmentStoreOptions) {
       if (bytes === null || bytes.byteLength === 0)
         throw new AttachmentError("invalid_attachment", "attachment data is empty or invalid");
       if (bytes.byteLength > MAX_UPLOAD_BYTES)
-        throw new AttachmentError("attachment_too_large", "attachment exceeds 16 MiB");
+        throw new AttachmentError("attachment_too_large", "attachment exceeds 20 MiB");
       await pruneManagedAttachments(options.workspaceRoot, ttlMs, now());
       const used = await managedBytes(options.workspaceRoot);
       if (used + bytes.byteLength > quotaBytes)

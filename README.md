@@ -87,11 +87,13 @@ Both front ends accept local files as task attachments:
 - TUI: `/attach <path>` adds a path, and `@path` mentions attach a file in the
   same send. A terminal drop arrives as a paste; a `file:` URI or a single quoted
   path is attached automatically. `/detach` clears them and `/detach <index>`
-  removes one. `Ctrl+V` pastes clipboard images and stores the bytes as a managed
-  copy so a path
-  fallback exists. If the current model has no native image input, images are
-  not sent inline and the path is used instead. Each attachment shows whether the
-  next send will use native input or the path fallback; the reason (unknown,
+  removes one. `Ctrl+V` reads clipboard files, images and text; files become
+  attachments, images are stored as managed copies so a path fallback exists,
+  and long pasted text folds to a `[pasted N line(s)]` block that expands on
+  send. Dragging several files at once is supported. If the current model has no
+  native image input, images are not sent inline and the path is used instead.
+  Each attachment shows whether the next send will use native input or the path
+  fallback; the reason (unknown,
   unsupported, oversized) is included when it falls back. The setup screen's
   `Images` and `PDF input` fields override the catalogue per model; `auto`
   follows models.dev / `capabilities.jsonc`.
@@ -101,9 +103,12 @@ Both front ends accept local files as task attachments:
   the workspace; that directory is gitignored. A path outside the workspace is
   refused unless the form's copy option is ticked, which copies it into managed
   storage and leaves the original alone. File chips show the same
-  native/path delivery hint. Settings exposes the same `Images` and `PDF input`
-  overrides, and every send rebuilds the policy from the current settings.
-  Managed copies are removed when their Session is deleted.
+  native/path delivery hint. Up to 10 attachments of 20 MiB each are accepted;
+  Backspace at the start of the input removes the last one. Long pasted text
+  folds to a placeholder block and expands on send. Settings exposes the same
+  `Images` and `PDF input` overrides, and every send rebuilds the policy from
+  the current settings. Managed copies are removed when their Session is
+  deleted.
   `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS` override the
   default 512 MiB quota and 30-day expiry.
   `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit, and

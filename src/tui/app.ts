@@ -9,7 +9,7 @@ import {
 import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
-import { dragDropPath, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
+import { dragDropPaths, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
 import {
   Brand,
   cellWidth,
@@ -26,6 +26,12 @@ import { LocalPanel } from "./local-panel.ts";
 import { McpPanel } from "./mcp-panel.ts";
 import { MemoryPanel } from "./memory-panel.ts";
 import { type Capabilities, colorFor, detectCapabilities } from "./palette.ts";
+import {
+  expandPastedBlocks,
+  type PastedBlock,
+  pasteLabel,
+  shouldFoldPaste,
+} from "./paste-blocks.ts";
 import { SessionList } from "./session-list.ts";
 import { useTerminalWheel } from "./terminal-wheel.ts";
 import { characters, editText, type TextEdit } from "./text-edit.ts";
@@ -138,10 +144,9 @@ export type AppProps = Readonly<{
   trackAttachment?: (attachment: Attachment) => string | undefined;
   discardAttachments?: (refs: readonly string[]) => Promise<void>;
   /**
-   * Read an image from the system clipboard.
-   *
-   * Absent means Ctrl+V only pastes text, which is what a platform without a
-   * clipboard reader gets.
+   * Read clipboard content: files copied in a file manager, an image, or plain
+   * text. Absent means Ctrl+V only pastes terminal text, which is what a
+   * platform without a clipboard reader gets.
    */
   onPasteImage?: () => Promise<
     | Readonly<{
@@ -149,6 +154,8 @@ export type AppProps = Readonly<{
         image: ProviderImage;
         attachment?: Attachment;
       }>
+    | Readonly<{ kind: "files"; attachments: readonly Attachment[] }>
+    | Readonly<{ kind: "text"; text: string }>
     | Readonly<{ kind: "empty" }>
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
@@ -211,6 +218,7 @@ export function App(props: AppProps): ReactElement {
       : approvalDefault;
   const approvalChoice: ApprovalChoice = canApprove ? selectedApproval : "deny";
   const [draftAttachments, setDraftAttachments] = useState<readonly DraftAttachment[]>([]);
+  const [pastedBlocks, setPastedBlocks] = useState<readonly PastedBlock[]>([]);
   const attachmentDraftVersion = useRef(0);
   const attachedFiles = useMemo(
     () =>
@@ -309,6 +317,16 @@ export function App(props: AppProps): ReactElement {
     return result.ok ? { attachment: result.attachment } : { message: result.message };
   }
 
+  function insertPastedText(text: string): void {
+    if (!shouldFoldPaste(text)) {
+      setEditor((current) => editText(current, text, {}));
+      return;
+    }
+    const block: PastedBlock = { label: pasteLabel(text), text };
+    setPastedBlocks((current) => [...current, block]);
+    setEditor((current) => editText(current, block.label, {}));
+  }
+
   async function attachPath(requested: string): Promise<void> {
     const version = attachmentDraftVersion.current;
     const result = await resolveAttachment(requested);
@@ -342,7 +360,8 @@ export function App(props: AppProps): ReactElement {
   }
 
   async function submit(text: string): Promise<void> {
-    const trimmed = text.trim();
+    const expanded = expandPastedBlocks(text, pastedBlocks);
+    const trimmed = expanded.trim();
     const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
     if (attach !== null) {
       const requested = stripQuotes(attach[1]?.trim() ?? "");
@@ -430,6 +449,8 @@ export function App(props: AppProps): ReactElement {
       } else if (!localCommand) {
         discardAttachments(draftAttachments);
       }
+    } else {
+      setPastedBlocks([]);
     }
   }
 
@@ -490,7 +511,37 @@ export function App(props: AppProps): ReactElement {
           setImageNotice(null);
           return;
         }
+        if (result.kind === "files") {
+          const entries: DraftAttachment[] = [];
+          for (const attachment of result.attachments) {
+            try {
+              const draftRef = props.trackAttachment?.(attachment);
+              entries.push({ attachment, ...(draftRef === undefined ? {} : { draftRef }) });
+            } catch {
+              // Skip a file that disappeared between the clipboard read and here.
+            }
+          }
+          if (version !== attachmentDraftVersion.current) {
+            discardAttachments(entries);
+            return;
+          }
+          if (entries.length === 0) {
+            setImageNotice("clipboard files could not be attached");
+            return;
+          }
+          setDraftAttachments((current) => [...current, ...entries]);
+          setImageNotice(
+            entries.length === 1
+              ? `attached ${entries[0]?.attachment?.name ?? "clipboard file"}`
+              : `attached ${entries.length} clipboard files`,
+          );
+          return;
+        }
         if (version !== attachmentDraftVersion.current) return;
+        if (result.kind === "text") {
+          insertPastedText(result.text);
+          return;
+        }
         if (result.kind === "too_large") {
           setImageNotice("pasted image is too large");
           return;
@@ -581,15 +632,15 @@ export function App(props: AppProps): ReactElement {
   usePaste((text) => {
     if (view.localPanel != null || approvalKey !== null) return;
     if (view.pendingQuestion === null) {
-      const dropped = dragDropPath(text);
+      const dropped = dragDropPaths(text);
       if (dropped !== null) {
-        void attachPath(dropped);
+        for (const path of dropped) void attachPath(path);
         return;
       }
     }
     setCommandIndex(0);
     setDismissedCommands(false);
-    setEditor((current) => editText(current, text, {}));
+    insertPastedText(text);
   });
 
   useTerminalWheel(

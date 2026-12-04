@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   dragDropPath,
+  dragDropPaths,
   extractMentionPaths,
   removeMentionPaths,
 } from "../../src/tui/attachment-mentions.ts";
@@ -26,6 +27,22 @@ describe("attachment mentions", () => {
   it("turns a dropped file URI into a path", () => {
     assert.equal(dragDropPath("file:///home/me/a%20b.txt"), "/home/me/a b.txt");
     assert.equal(dragDropPath("file:///C:/Users/me/report.pdf"), "C:\\Users\\me\\report.pdf");
+  });
+
+  it("collects multiple dragged paths, one per line or shell-worded", () => {
+    assert.deepEqual(dragDropPaths('file:///home/me/a%20b.txt\n"/home/me/c.txt"'), [
+      "/home/me/a b.txt",
+      "/home/me/c.txt",
+    ]);
+    assert.deepEqual(dragDropPaths("'/home/me/a b.txt' /home/me/c.txt"), [
+      "/home/me/a b.txt",
+      "/home/me/c.txt",
+    ]);
+    assert.deepEqual(dragDropPaths('"/home/me/a b.txt" "/home/me/c d.txt"'), [
+      "/home/me/a b.txt",
+      "/home/me/c d.txt",
+    ]);
+    assert.equal(dragDropPaths("one /home/me/a.txt"), null);
   });
 
   it("turns a single quoted path into a path", () => {

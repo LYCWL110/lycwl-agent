@@ -29,11 +29,26 @@ export function createClipboardReader(
       });
       return stdout;
     });
+  const wayland = Boolean(environment["WAYLAND_DISPLAY"]);
+  const hasDisplay = wayland || Boolean(environment["DISPLAY"]);
+
+  async function executeFirst(
+    candidates: readonly (readonly [string, readonly string[]])[],
+  ): Promise<Buffer | null> {
+    for (const [command, args] of candidates) {
+      try {
+        return await execute(command, [...args], environment);
+      } catch {
+        // Try the next clipboard utility.
+      }
+    }
+    return null;
+  }
+
   return {
     async readImage(): Promise<ClipboardResult> {
-      const wayland = Boolean(environment["WAYLAND_DISPLAY"]);
       const executable = wayland ? "wl-paste" : "xclip";
-      if (!wayland && !environment["DISPLAY"]) return { kind: "unavailable" };
+      if (!hasDisplay) return { kind: "unavailable" };
       try {
         const bytes = await execute(
           executable,
@@ -64,5 +79,51 @@ export function createClipboardReader(
         };
       }
     },
+
+    async readFiles(): Promise<readonly string[]> {
+      if (!hasDisplay) return [];
+      const bytes = await executeFirst(
+        wayland
+          ? [
+              ["wl-paste", ["--no-newline", "--type", "text/uri-list"]],
+              ["xclip", ["-selection", "clipboard", "-t", "text/uri-list", "-o"]],
+            ]
+          : [["xclip", ["-selection", "clipboard", "-t", "text/uri-list", "-o"]]],
+      );
+      if (bytes === null) return [];
+      return parseFileUris(bytes.toString("utf8"));
+    },
+
+    async readText(): Promise<string | null> {
+      if (!hasDisplay) return null;
+      const bytes = await executeFirst(
+        wayland
+          ? [
+              ["wl-paste", ["--no-newline"]],
+              ["xclip", ["-selection", "clipboard", "-o"]],
+            ]
+          : [["xclip", ["-selection", "clipboard", "-o"]]],
+      );
+      if (bytes === null) return null;
+      const text = bytes.toString("utf8");
+      return text.length === 0 ? null : text;
+    },
   };
+}
+
+function parseFileUris(text: string): readonly string[] {
+  const files: string[] = [];
+  for (const line of text.split(/\r?\n/u)) {
+    const value = line.trim();
+    if (!value.startsWith("file://")) continue;
+    try {
+      const url = new URL(value);
+      if (url.host !== "" && url.host.toLowerCase() !== "localhost") continue;
+      const file = decodeURIComponent(url.pathname);
+      if (file.length > 0 && !files.includes(file)) files.push(file);
+    } catch {
+      // Ignore malformed entries; a partially broken list is still useful.
+    }
+  }
+  return files;
 }

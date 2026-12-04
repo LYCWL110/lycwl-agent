@@ -24,6 +24,7 @@ import { WebSessionError } from "./session-host.js";
 import { toWebState } from "./state.js";
 /** Images travel base64 inline, so the whole body has to fit in one bounded read. */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
 /** Snapshot sampling cadence: ~8 Hz keeps streaming text legible without flooding. */
 const DEFAULT_TICK_MS = 125;
 const PING_INTERVAL_MS = 15 * 1000;
@@ -330,11 +331,11 @@ export async function startWebServer(options) {
         }
         try {
             const attachment = await options.attachments.fromPath(requested, options.host.current().sessionId);
-            if (attachment.bytes > 16 * 1024 * 1024) {
+            if (attachment.bytes > 20 * 1024 * 1024) {
                 sendFailure(response, 413, "bad_request", "attachment is too large to preview");
                 return;
             }
-            const bytes = await options.attachments.readBytes(attachment, 16 * 1024 * 1024);
+            const bytes = await options.attachments.readBytes(attachment, 20 * 1024 * 1024);
             const mediaType = attachment.mediaType;
             response.writeHead(200, {
                 "Content-Type": isNativeImageType(mediaType) || mediaType === "application/pdf"
@@ -655,6 +656,10 @@ export async function startWebServer(options) {
             catch (error) {
                 const message = error instanceof Error ? error.message : "attachment is unavailable";
                 sendFailure(response, 400, "bad_request", message);
+                return;
+            }
+            if (resolved.length > MAX_ATTACHMENTS) {
+                sendFailure(response, 400, "bad_request", `at most ${MAX_ATTACHMENTS} attachments`);
                 return;
             }
             const block = renderAttachmentBlock(resolved);

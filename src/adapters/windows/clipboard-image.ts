@@ -165,6 +165,10 @@ export type ClipboardResult =
 
 export type ClipboardReader = Readonly<{
   readImage: () => Promise<ClipboardResult>;
+  /** Paths copied in a file manager; empty when the clipboard holds none. */
+  readFiles?: () => Promise<readonly string[]>;
+  /** Plain text in the clipboard, or null when it is empty/unavailable. */
+  readText?: () => Promise<string | null>;
 }>;
 
 export type ClipboardReaderOptions = Readonly<{
@@ -191,20 +195,23 @@ export function createClipboardReader(options: ClipboardReaderOptions): Clipboar
       return { stdout: result.stdout };
     });
 
+  const filteredEnvironment = () =>
+    filterChildEnvironment(options.environment).environment as Record<string, string>;
+
+  async function runScript(script: string): Promise<string> {
+    const { stdout } = await execute(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+      { env: filteredEnvironment(), timeout: CLIPBOARD_TIMEOUT_MS },
+    );
+    return stdout;
+  }
+
   return {
     async readImage() {
       if (process.platform !== "win32") return { kind: "unavailable" };
       try {
-        const { stdout } = await execute(
-          "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", READ_SCRIPT],
-          // Filtered here as well as at the call site, so this adapter is safe to
-          // call with any environment rather than relying on its caller.
-          {
-            env: filterChildEnvironment(options.environment).environment as Record<string, string>,
-            timeout: CLIPBOARD_TIMEOUT_MS,
-          },
-        );
+        const stdout = await runScript(READ_SCRIPT);
         const trimmed = stdout.trim();
         if (trimmed.length === 0) return { kind: "empty" };
         if (trimmed === "TOO_LARGE") return { kind: "too_large" };
@@ -223,8 +230,43 @@ export function createClipboardReader(options: ClipboardReaderOptions): Clipboar
         return { kind: "unavailable" };
       }
     },
+
+    async readFiles() {
+      if (process.platform !== "win32") return [];
+      try {
+        const stdout = await runScript(READ_FILES_SCRIPT);
+        return stdout
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+      } catch {
+        return [];
+      }
+    },
+
+    async readText() {
+      if (process.platform !== "win32") return null;
+      try {
+        const stdout = await runScript(READ_TEXT_SCRIPT);
+        return stdout.length === 0 ? null : stdout.replace(/\r\n/gu, "\n");
+      } catch {
+        return null;
+      }
+    },
   };
 }
+
+const READ_FILES_SCRIPT = `
+Add-Type -AssemblyName System.Windows.Forms
+$files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+foreach ($file in $files) { if ($file) { Write-Output $file } }
+`;
+
+const READ_TEXT_SCRIPT = `
+Add-Type -AssemblyName System.Windows.Forms
+$text = [System.Windows.Forms.Clipboard]::GetText()
+if ($text -ne $null) { [Console]::Out.Write($text) }
+`;
 
 /** Cheap shape check: base64 is the only thing the script is allowed to print. */
 function isBase64(value: string): boolean {

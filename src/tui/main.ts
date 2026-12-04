@@ -21,11 +21,13 @@ export type StartTuiOptions = Readonly<{
   sessionId?: string;
   onCleanupError?: (code: string) => void;
   /**
-   * Read an image from the system clipboard for Ctrl+V. Absent means paste carries
-   * text only.
+   * Read clipboard files, an image, or text for Ctrl+V. Absent means paste
+   * carries terminal text only.
    */
   readClipboardImage?: () => Promise<
     | Readonly<{ kind: "image"; image: import("../ports/model-provider.ts").ProviderImage }>
+    | Readonly<{ kind: "files"; attachments: readonly Attachment[] }>
+    | Readonly<{ kind: "text"; text: string }>
     | Readonly<{ kind: "empty" }>
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
