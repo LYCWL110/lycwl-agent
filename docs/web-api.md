@@ -104,8 +104,9 @@ the composer area.
 ### `GET /api/config` → `{ ok: true, config: WebConfiguration }`
 
 Current Provider settings without the key: protocol, base URL, model, context
-window and its source, reasoning effort, and whether a stored credential exists.
-The browser uses this to prefill the settings form.
+window and its source, reasoning effort, native image/PDF overrides, and whether
+a stored credential exists. The browser uses this to prefill the settings form.
+`imageInput` and `pdfInput` are `null` (auto), `supported`, or `unsupported`.
 
 ### `POST /api/config`
 
@@ -119,9 +120,16 @@ Saves the Provider settings through the same `saveSetup` path as the terminal:
   "apiKey": "",
   "contextWindow": 128000,
   "contextWindowSource": "manual",
-  "reasoningEffort": "high"
+  "reasoningEffort": "high",
+  "imageInput": "supported",
+  "pdfInput": "auto"
 }
 ```
+
+`imageInput`/`pdfInput` default to `auto`. `supported` opts the exact model in
+even when models.dev is missing or conflicting; `unsupported` forces the path
+fallback. The protocol must still support the kind, so `pdfInput: "supported"`
+with Chat Completions remains a path.
 
 `apiKey` may be empty only when the connection is unchanged and a credential is
 already stored. A new key gets a new `provider-<uuid>` reference, exactly like

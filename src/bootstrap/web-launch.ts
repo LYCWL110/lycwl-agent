@@ -297,6 +297,8 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
           contextWindow: config.value.contextWindow,
           contextWindowSource: config.value.contextWindowSource ?? null,
           reasoningEffort: config.value.reasoningEffort ?? null,
+          imageInput: config.value.imageInput ?? null,
+          pdfInput: config.value.pdfInput ?? null,
           hasCredential: key.ok,
         };
       },
@@ -333,6 +335,8 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
           ...(request.reasoningEffort === undefined
             ? {}
             : { reasoningEffort: request.reasoningEffort }),
+          ...(request.imageInput === undefined ? {} : { imageInput: request.imageInput }),
+          ...(request.pdfInput === undefined ? {} : { pdfInput: request.pdfInput }),
         };
         const saved = await saveSetup({
           draft,
@@ -431,6 +435,8 @@ const EMPTY_CONFIGURATION: WebConfiguration = {
   contextWindow: null,
   contextWindowSource: null,
   reasoningEffort: null,
+  imageInput: null,
+  pdfInput: null,
   hasCredential: false,
 };
 

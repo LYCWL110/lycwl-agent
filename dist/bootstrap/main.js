@@ -258,7 +258,9 @@ async function startSession() {
     if (attachmentWarnings.length > 0)
         process.stderr.write(`${attachmentWarnings.join("\n")}\n\n`);
     process.stderr.write(`${describeSelection(chosen).join("\n")}\n\n`);
-    const deliveryPolicy = getAttachmentDeliveryPolicy(chosen.config, capabilityCatalog, attachmentLimits.nativePdfMaxBytes, capabilityOverrides.providers);
+    // Rebuild before planning and again before every send so a saved override is
+    // applied to bytes, not just to the composer label.
+    const deliveryPolicy = () => getAttachmentDeliveryPolicy(chosen.config, capabilityCatalog, attachmentLimits.nativePdfMaxBytes, capabilityOverrides.providers);
     const attachmentStore = createAttachmentStore({
         workspaceRoot: process.cwd(),
         ...attachmentLimits,
@@ -462,11 +464,11 @@ async function startSession() {
                 };
             }
         },
-        planAttachments: (attachments) => planAttachmentDelivery(attachments, deliveryPolicy),
+        planAttachments: (attachments) => planAttachmentDelivery(attachments, deliveryPolicy()),
         trackAttachment: attachmentStore.trackDraft,
         discardAttachments: (refs) => attachmentStore.discardDrafts(attachmentSessionId, refs),
         reserveAttachmentSubmission: attachmentStore.reserveSubmission,
-        prepareAttachments: (attachments) => prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes),
+        prepareAttachments: (attachments) => prepareAttachmentMedia(attachments, deliveryPolicy(), attachmentStore.readBytes),
         modeLabel: permissionMode,
         onConfigRequest: openConfig,
         sessionId,

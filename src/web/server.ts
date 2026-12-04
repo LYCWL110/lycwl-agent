@@ -26,7 +26,7 @@ import {
 } from "../domain/attachment/delivery.ts";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.ts";
 import { isContextWindow } from "../domain/config/model-context.ts";
-import { REASONING_EFFORTS } from "../domain/config/provider-config.ts";
+import { INPUT_OVERRIDES, REASONING_EFFORTS } from "../domain/config/provider-config.ts";
 import { prepareAttachmentMedia } from "../services/attachments/prepare-media.ts";
 import type { WebAssetSource } from "./assets.ts";
 import {
@@ -764,7 +764,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       protocol !== null &&
       model !== null &&
       options.capabilities !== undefined &&
-      !supportsNativeInput(protocol, model, "image", catalog, providerModels)
+      !supportsNativeInput(protocol, model, "image", catalog, providerModels, policy.imageInput)
     ) {
       sendFailure(
         response,
@@ -1239,7 +1239,11 @@ function isConfigRequest(value: unknown): value is WebConfigRequest {
     (record["contextWindowSource"] === undefined ||
       ["upstream", "manual", "default"].includes(String(record["contextWindowSource"]))) &&
     (record["reasoningEffort"] === undefined ||
-      (REASONING_EFFORTS as readonly string[]).includes(String(record["reasoningEffort"])))
+      (REASONING_EFFORTS as readonly string[]).includes(String(record["reasoningEffort"]))) &&
+    (record["imageInput"] === undefined ||
+      (INPUT_OVERRIDES as readonly string[]).includes(String(record["imageInput"]))) &&
+    (record["pdfInput"] === undefined ||
+      (INPUT_OVERRIDES as readonly string[]).includes(String(record["pdfInput"])))
   );
 }
 

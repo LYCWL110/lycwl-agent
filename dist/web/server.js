@@ -17,7 +17,7 @@ import { supportsNativeInput, } from "../domain/attachment/capabilities.js";
 import { getAttachmentDeliveryPolicy, planAttachmentDelivery, resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
 import { isContextWindow } from "../domain/config/model-context.js";
-import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
+import { INPUT_OVERRIDES, REASONING_EFFORTS } from "../domain/config/provider-config.js";
 import { prepareAttachmentMedia } from "../services/attachments/prepare-media.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
 import { WebSessionError } from "./session-host.js";
@@ -670,7 +670,7 @@ export async function startWebServer(options) {
             protocol !== null &&
             model !== null &&
             options.capabilities !== undefined &&
-            !supportsNativeInput(protocol, model, "image", catalog, providerModels)) {
+            !supportsNativeInput(protocol, model, "image", catalog, providerModels, policy.imageInput)) {
             sendFailure(response, 400, "bad_request", "当前模型未声明图片输入能力；请先上传图片以使用路径附件");
             return;
         }
@@ -1070,7 +1070,11 @@ function isConfigRequest(value) {
         (record["contextWindowSource"] === undefined ||
             ["upstream", "manual", "default"].includes(String(record["contextWindowSource"]))) &&
         (record["reasoningEffort"] === undefined ||
-            REASONING_EFFORTS.includes(String(record["reasoningEffort"]))));
+            REASONING_EFFORTS.includes(String(record["reasoningEffort"]))) &&
+        (record["imageInput"] === undefined ||
+            INPUT_OVERRIDES.includes(String(record["imageInput"]))) &&
+        (record["pdfInput"] === undefined ||
+            INPUT_OVERRIDES.includes(String(record["pdfInput"]))));
 }
 function isModelsRequest(value) {
     if (typeof value !== "object" || value === null || Array.isArray(value))

@@ -284,6 +284,39 @@ describe("setup screen rendering", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+  it("cycles image and PDF input overrides and saves them", async () => {
+    let saved: SetupDraft | null = null;
+    const instance = render(
+      h(SetupScreen, {
+        initial: { protocol: "anthropic_messages", baseUrl: "https://gateway.example", model: "m" },
+        hasStoredCredential: true,
+        error: null,
+        warnings: [],
+        onSave: (value) => {
+          saved = value;
+        },
+        onDiscard: () => undefined,
+      }),
+    );
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
+    for (let index = 0; index < 5; index++) {
+      instance.stdin.write("\t");
+      await settle();
+    }
+    instance.stdin.write("\u001b[C");
+    await settle();
+    instance.stdin.write("\t");
+    await settle();
+    instance.stdin.write("\u001b[C");
+    await settle();
+    instance.stdin.write("\u0013");
+    await settle();
+    assert.equal((saved as SetupDraft | null)?.imageInput, "supported");
+    assert.equal((saved as SetupDraft | null)?.pdfInput, "supported");
+    instance.unmount();
+  });
+
   it("changes the protocol with arrows and submits that choice", async () => {
     let saved: SetupDraft | null = null;
     const instance = render(
@@ -369,6 +402,8 @@ describe("setup screen rendering", () => {
     assert.match(output, /Model/);
     assert.match(output, /Credential reference/);
     assert.match(output, /API key/);
+    assert.match(output, /Images/);
+    assert.match(output, /PDF input/);
     assert.match(output, /Enter edit/);
     assert.match(output, /Ctrl\+S save/);
     assert.match(output, /Esc discards/);

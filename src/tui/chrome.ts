@@ -191,7 +191,7 @@ export function ConfigChrome(props: {
     }),
     h(
       Box,
-      { width, flexDirection: "column", marginTop: 1 },
+      { width, flexDirection: "column", marginTop: viewport.rows < 26 ? 0 : 1 },
       h(
         Text,
         { bold: true, ...colorProps(colorFor("secondary", props.capabilities)) },

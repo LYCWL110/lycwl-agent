@@ -1,4 +1,4 @@
-import type { SupportedProtocol } from "../config/provider-config.ts";
+import type { ProviderInputOverride, SupportedProtocol } from "../config/provider-config.ts";
 import type { AttachmentKind } from "./attachment.ts";
 
 /** Native content the Provider can accept in a model request. */
@@ -45,9 +45,12 @@ export function resolveInputCapability(
   kind: AttachmentKind,
   catalog: CapabilityCatalog,
   providerModels?: CapabilityCatalog,
+  override?: ProviderInputOverride,
 ): CapabilityState {
   if (kind === "text" || kind === "binary") return "unsupported";
   if (!PROTOCOL_MODALITIES[protocol].includes(kind)) return "unsupported";
+  if (override === "supported") return "supported";
+  if (override === "unsupported") return "unsupported";
   const declared = providerModels?.get(model) ?? catalog.get(model);
   if (declared === undefined) return "unknown";
   return declared.has(kind) ? "supported" : "unsupported";
@@ -59,6 +62,9 @@ export function supportsNativeInput(
   kind: AttachmentKind,
   catalog: CapabilityCatalog = new Map(),
   providerModels?: CapabilityCatalog,
+  override?: ProviderInputOverride,
 ): boolean {
-  return resolveInputCapability(protocol, model, kind, catalog, providerModels) === "supported";
+  return (
+    resolveInputCapability(protocol, model, kind, catalog, providerModels, override) === "supported"
+  );
 }

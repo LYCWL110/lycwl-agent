@@ -70,9 +70,13 @@ of the conversation. The models.dev catalogue
 is cached under the state directory so offline launches keep their capability
 knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support. A user-owned
-`capabilities.jsonc` can override the modalities for an exact model id. Both
-front ends show, per attachment, whether the next send will use native input or
-the path fallback and why. The shared planner uses draft order, up to six
+`capabilities.jsonc` can override the modalities for an exact model id. The TUI
+setup screen and Web settings also persist `imageInput` and `pdfInput` per
+configured model (`auto`, `supported`, `unsupported`); an explicit override wins
+over the catalogue, but cannot bypass the protocol boundary or size limits.
+Both front ends rebuild the policy from the current settings before each send
+and show, per attachment, whether it will use native input or the path fallback
+and why. The shared planner uses draft order, up to six
 native images, and a byte budget of 16 MiB or the configured PDF cap, whichever
 is larger. Both front ends read native images and PDFs through the same bounded
 media preparation service. Web message requests carry paths to already uploaded

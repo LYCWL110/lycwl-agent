@@ -2102,6 +2102,23 @@ function buildSettingsModal(body, config) {
   let contextManual = contextSource === "manual";
   const contextHint = el("p", "config-hint");
   const reasoning = el("select", "config-input");
+  const imageInput = el("select", "config-input");
+  const pdfInput = el("select", "config-input");
+  for (const [value, label] of [
+    ["auto", "自动（跟随模型目录）"],
+    ["supported", "支持原生输入"],
+    ["unsupported", "仅发送路径"],
+  ]) {
+    imageInput.append(new Option(label, value));
+    pdfInput.append(new Option(label, value));
+  }
+  imageInput.value = config?.imageInput ?? "auto";
+  pdfInput.value = config?.pdfInput ?? "auto";
+  const inputHint = el(
+    "p",
+    "config-hint",
+    "自动：models.dev / capabilities.jsonc 明确支持时才内联；支持：强制内联，协议不支持时仍走路径；仅路径：不发送文件内容。",
+  );
   const fetchedModels = new Map();
 
   const setModelStatus = (text, isError = false) => {
@@ -2177,6 +2194,10 @@ function buildSettingsModal(body, config) {
   };
 
   function selectModel(id) {
+    if (id !== (config?.model ?? model.value.trim())) {
+      imageInput.value = "auto";
+      pdfInput.value = "auto";
+    }
     model.value = id;
     closeModelSuggestions();
     const info = fetchedModels.get(id);
@@ -2293,6 +2314,10 @@ function buildSettingsModal(body, config) {
   });
   model.addEventListener("input", () => renderModelSuggestions(model.value));
   model.addEventListener("change", () => {
+    if (model.value.trim() !== (config?.model ?? model.value.trim())) {
+      imageInput.value = "auto";
+      pdfInput.value = "auto";
+    }
     const info = fetchedModels.get(model.value.trim());
     if (info !== undefined) applyModelInfo(info);
   });
@@ -2366,6 +2391,11 @@ function buildSettingsModal(body, config) {
     contextHint,
     el("label", "config-label", "思考程度"),
     reasoning,
+    el("label", "config-label", "图片输入"),
+    imageInput,
+    el("label", "config-label", "PDF 输入"),
+    pdfInput,
+    inputHint,
     save,
   );
   configForm.addEventListener("submit", async (event) => {
@@ -2401,6 +2431,8 @@ function buildSettingsModal(body, config) {
       contextWindow,
       contextWindowSource,
       reasoningEffort: reasoning.value,
+      imageInput: imageInput.value,
+      pdfInput: pdfInput.value,
     });
     if (payload !== null) {
       key.value = "";

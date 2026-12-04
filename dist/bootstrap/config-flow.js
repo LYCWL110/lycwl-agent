@@ -151,6 +151,7 @@ export function startConfigFlow(options) {
                     protocol: phase.state.protocols[phase.state.protocolIndex],
                     model: filteredModels(phase.state)[phase.state.modelIndex]?.id ?? draft.model,
                     reasoningEffort: phase.state.reasoningEffort,
+                    ...(changedModel ? { imageInput: "auto", pdfInput: "auto" } : {}),
                 };
                 if (selectedModel !== undefined) {
                     const scope = catalogScope(draft);

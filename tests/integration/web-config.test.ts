@@ -62,6 +62,8 @@ describe("web provider configuration", () => {
         contextWindow: 128000,
         contextWindowSource: "manual",
         reasoningEffort: "high",
+        imageInput: "supported",
+        pdfInput: "unsupported",
       });
       assert.equal(initial.status, 200);
       const firstReference = await credentialReference(configDirectory);
@@ -80,6 +82,8 @@ describe("web provider configuration", () => {
           contextWindow: 128000,
           contextWindowSource: "manual",
           reasoningEffort: "high",
+          imageInput: "supported",
+          pdfInput: "unsupported",
           hasCredential: true,
         },
       });

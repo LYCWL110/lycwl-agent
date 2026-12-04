@@ -6,7 +6,9 @@ import {
 } from "../domain/config/model-context.ts";
 
 import {
+  INPUT_OVERRIDES,
   maskSecret,
+  type ProviderInputOverride,
   protocolReasoningEfforts,
   type ReasoningEffort,
   SUPPORTED_PROTOCOLS,
@@ -35,6 +37,8 @@ export type SetupField =
   | "baseUrl"
   | "model"
   | "reasoningEffort"
+  | "imageInput"
+  | "pdfInput"
   | "apiKey"
   | "contextWindow"
   | "maxOutputTokens"
@@ -47,6 +51,8 @@ export type SetupDraft = Readonly<{
   apiKey: string;
   credentialRef: string;
   reasoningEffort?: ReasoningEffort;
+  imageInput?: ProviderInputOverride;
+  pdfInput?: ProviderInputOverride;
   contextWindow?: string | number | null;
   contextWindowSource?: ContextWindowSource;
   maxOutputTokens?: string | number;
@@ -76,6 +82,8 @@ const FIELD_ORDER: readonly SetupField[] = [
   "apiKey",
   "model",
   "reasoningEffort",
+  "imageInput",
+  "pdfInput",
   "contextWindow",
   "maxOutputTokens",
   "credentialRef",
@@ -88,6 +96,8 @@ const FIELD_LABEL: Readonly<Record<SetupField, string>> = {
   credentialRef: "Credential reference",
   apiKey: "API key",
   reasoningEffort: "Reasoning",
+  imageInput: "Images",
+  pdfInput: "PDF input",
   contextWindow: "Context tokens",
   maxOutputTokens: "Output tokens",
 };
@@ -111,6 +121,8 @@ export function SetupScreen(props: SetupProps): ReactElement {
     apiKey: props.initial.apiKey ?? "",
     credentialRef: props.initial.credentialRef ?? "provider-main",
     reasoningEffort: props.initial.reasoningEffort ?? "default",
+    imageInput: props.initial.imageInput ?? "auto",
+    pdfInput: props.initial.pdfInput ?? "auto",
     contextWindow: props.initial.contextWindow == null ? "" : String(props.initial.contextWindow),
     ...(props.initial.contextWindowSource === undefined
       ? {}
@@ -127,6 +139,8 @@ export function SetupScreen(props: SetupProps): ReactElement {
     credentialRef: characters(props.initial.credentialRef ?? "provider-main").length,
     apiKey: characters(props.initial.apiKey ?? "").length,
     reasoningEffort: 0,
+    imageInput: 0,
+    pdfInput: 0,
     contextWindow: String(props.initial.contextWindow ?? "").length,
     maxOutputTokens: String(props.initial.maxOutputTokens ?? 4096).length,
   });
@@ -177,6 +191,18 @@ export function SetupScreen(props: SetupProps): ReactElement {
     });
   }
 
+  function cycleInputOverride(field: "imageInput" | "pdfInput", delta: number): void {
+    setDraft((current) => {
+      const index = INPUT_OVERRIDES.indexOf(current[field] ?? "auto");
+      return {
+        ...current,
+        [field]:
+          INPUT_OVERRIDES[(index + delta + INPUT_OVERRIDES.length) % INPUT_OVERRIDES.length] ??
+          "auto",
+      };
+    });
+  }
+
   useInput((input, key) => {
     if (props.busy) return;
     if (key.escape) {
@@ -213,6 +239,8 @@ export function SetupScreen(props: SetupProps): ReactElement {
       else if (focus === "model" && !editing && props.onBrowse) props.onBrowse(draft);
       else if (focus === "protocol") cycleProtocol(1);
       else if (focus === "reasoningEffort") cycleReasoning(1);
+      else if (focus === "imageInput") cycleInputOverride("imageInput", 1);
+      else if (focus === "pdfInput") cycleInputOverride("pdfInput", 1);
       else setEditing((current) => !current);
       return;
     }
@@ -230,8 +258,16 @@ export function SetupScreen(props: SetupProps): ReactElement {
       if (key.leftArrow || key.rightArrow || input === " ") cycleReasoning(key.leftArrow ? -1 : 1);
       return;
     }
+    if (focus === "imageInput" || focus === "pdfInput") {
+      if (key.leftArrow || key.rightArrow || input === " ")
+        cycleInputOverride(focus, key.leftArrow ? -1 : 1);
+      return;
+    }
     if (!editing || !FIELD_ORDER.includes(focus as SetupField)) return;
-    const field = focus as Exclude<SetupField, "protocol" | "reasoningEffort">;
+    const field = focus as Exclude<
+      SetupField,
+      "protocol" | "reasoningEffort" | "imageInput" | "pdfInput"
+    >;
     const next = editText({ value: draft[field], cursor: cursors[field] }, input, key);
     setDraft((current) => ({
       ...current,
@@ -251,6 +287,9 @@ export function SetupScreen(props: SetupProps): ReactElement {
         current.contextWindow === "")
         ? { contextWindow: String(DEFAULT_CONTEXT_WINDOW), contextWindowSource: "default" as const }
         : {}),
+      ...(field === "model" && next.value !== current.model
+        ? { imageInput: "auto" as const, pdfInput: "auto" as const }
+        : {}),
     }));
     setCursors((current) => ({ ...current, [field]: next.cursor }));
   });
@@ -268,13 +307,18 @@ export function SetupScreen(props: SetupProps): ReactElement {
           value:
             field === "reasoningEffort"
               ? `${draft.reasoningEffort ?? "default"}${props.onBrowse ? "" : " (manual)"}`
-              : draft[field],
+              : field === "imageInput" || field === "pdfInput"
+                ? `${draft[field] ?? "auto"}${draft[field] === undefined || draft[field] === "auto" ? " (catalog)" : ""}`
+                : draft[field],
           focused: focus === field,
           editing: editing && focus === field,
           cursor: cursors[field],
           stored: field === "apiKey" && props.hasStoredCredential,
           required:
-            field !== "reasoningEffort" && !(field === "apiKey" && props.hasStoredCredential),
+            field !== "reasoningEffort" &&
+            field !== "imageInput" &&
+            field !== "pdfInput" &&
+            !(field === "apiKey" && props.hasStoredCredential),
           error: props.error !== null && props.error.field === field ? props.error.code : null,
           capabilities,
           width,
@@ -294,18 +338,34 @@ export function SetupScreen(props: SetupProps): ReactElement {
             `${focus === action ? "▸" : " "} ${action === "save" ? "Save" : action === "discard" ? "Discard" : "Models / catalog"}`,
           ),
         ),
-      h(
-        Text,
-        colorProps(colorFor("dim", capabilities)),
-        editing
-          ? "Editing · ← → Home/End · Ctrl+U clear"
-          : "↑ ↓ Tab select · Enter edit · ← → protocol",
-      ),
-      h(
-        Text,
-        colorProps(colorFor("dim", capabilities)),
-        editing ? "Enter finish · Ctrl+S save · Esc finish" : "s / Ctrl+S save · Esc discards",
-      ),
+      viewport.rows < 26
+        ? h(
+            Text,
+            colorProps(colorFor("dim", capabilities)),
+            editing
+              ? "Editing · Enter finish · Ctrl+S save"
+              : width < 60
+                ? "Enter edit · Ctrl+S save"
+                : "↑ ↓ Tab · Enter edit · ← → cycle · Ctrl+S save · Esc discards",
+          )
+        : h(
+            Box,
+            { flexDirection: "column" },
+            h(
+              Text,
+              colorProps(colorFor("dim", capabilities)),
+              editing
+                ? "Editing · ← → Home/End · Ctrl+U clear"
+                : "↑ ↓ Tab select · Enter edit · ← → protocol",
+            ),
+            h(
+              Text,
+              colorProps(colorFor("dim", capabilities)),
+              editing
+                ? "Enter finish · Ctrl+S save · Esc finish"
+                : "s / Ctrl+S save · Esc discards",
+            ),
+          ),
       ...props.warnings.map((warning, index) =>
         h(
           Box,

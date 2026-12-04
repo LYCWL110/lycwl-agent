@@ -395,7 +395,7 @@ export async function selectRuntime(options) {
                     workspaceRoot: options.workspaceRoot,
                     imageInputSupported: supportsNativeInput(effectiveConfig.protocol, effectiveConfig.model, "image", options.capabilityCatalog, attachmentProvider === null
                         ? undefined
-                        : options.attachmentProviderPolicies?.get(attachmentProvider)?.models),
+                        : options.attachmentProviderPolicies?.get(attachmentProvider)?.models, effectiveConfig.imageInput),
                     // No interactive channel is attached to this gate, so it denies. Tools
                     // that require approval still suspend and reach the TUI.
                     approvals: { decide: async () => "denied" },

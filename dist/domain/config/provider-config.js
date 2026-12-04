@@ -24,6 +24,15 @@ export const REASONING_EFFORTS = [
     "xhigh",
     "max",
 ];
+/**
+ * User override for one native input kind.
+ *
+ * `auto` keeps models.dev and capabilities.jsonc authoritative. `supported`
+ * opts the configured model in even when the catalogue is missing or
+ * conflicting; `unsupported` forces the path fallback. The protocol must still
+ * support the kind: an override cannot make Chat Completions accept a PDF.
+ */
+export const INPUT_OVERRIDES = ["auto", "supported", "unsupported"];
 /** Values representable by each implemented protocol, independent of model support. */
 export function protocolReasoningEfforts(protocol) {
     return protocol === "anthropic_messages"
@@ -134,6 +143,12 @@ export function validateProviderConfig(input) {
         maxOutputTokens > 64_000) {
         return { ok: false, code: "invalid_output_tokens", field: "maxOutputTokens" };
     }
+    const imageInput = parseInputOverride(input.imageInput);
+    if (imageInput === null)
+        return { ok: false, code: "invalid_input_override", field: "imageInput" };
+    const pdfInput = parseInputOverride(input.pdfInput);
+    if (pdfInput === null)
+        return { ok: false, code: "invalid_input_override", field: "pdfInput" };
     return {
         ok: true,
         value: {
@@ -149,8 +164,17 @@ export function validateProviderConfig(input) {
             ...(input.reasoningEffort === undefined
                 ? {}
                 : { reasoningEffort: input.reasoningEffort }),
+            ...(imageInput === undefined ? {} : { imageInput }),
+            ...(pdfInput === undefined ? {} : { pdfInput }),
         },
     };
+}
+function parseInputOverride(value) {
+    if (value === undefined)
+        return undefined;
+    return typeof value === "string" && INPUT_OVERRIDES.includes(value)
+        ? value
+        : null;
 }
 /**
  * Read a ProviderConfig out of a parsed settings document.
@@ -176,6 +200,8 @@ export function readProviderConfig(settings) {
         contextWindow: record["contextWindow"],
         contextWindowSource: record["contextWindowSource"],
         reasoningEffort: record["reasoningEffort"],
+        imageInput: record["imageInput"],
+        pdfInput: record["pdfInput"],
     });
 }
 /** Mask a secret for display: never show any character of it. */

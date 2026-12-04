@@ -30,6 +30,17 @@ export const REASONING_EFFORTS = [
 ] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
+/**
+ * User override for one native input kind.
+ *
+ * `auto` keeps models.dev and capabilities.jsonc authoritative. `supported`
+ * opts the configured model in even when the catalogue is missing or
+ * conflicting; `unsupported` forces the path fallback. The protocol must still
+ * support the kind: an override cannot make Chat Completions accept a PDF.
+ */
+export const INPUT_OVERRIDES = ["auto", "supported", "unsupported"] as const;
+export type ProviderInputOverride = (typeof INPUT_OVERRIDES)[number];
+
 /** Values representable by each implemented protocol, independent of model support. */
 export function protocolReasoningEfforts(protocol: string): readonly ReasoningEffort[] {
   return protocol === "anthropic_messages"
@@ -60,6 +71,10 @@ export type ProviderConfig = Readonly<{
    */
   contextWindow: number | null;
   contextWindowSource?: ContextWindowSource;
+  /** Explicit native image input override; absent behaves as `auto`. */
+  imageInput?: ProviderInputOverride;
+  /** Explicit native PDF input override; absent behaves as `auto`. */
+  pdfInput?: ProviderInputOverride;
 }>;
 
 export type ProviderConfigFailure =
@@ -72,6 +87,7 @@ export type ProviderConfigFailure =
   | "invalid_output_tokens"
   | "invalid_context_window"
   | "invalid_reasoning_effort"
+  | "invalid_input_override"
   | "missing_field";
 
 export type ProviderConfigResult =
@@ -115,6 +131,8 @@ export function validateProviderConfig(input: {
   contextWindow?: unknown;
   contextWindowSource?: unknown;
   reasoningEffort?: unknown;
+  imageInput?: unknown;
+  pdfInput?: unknown;
 }): ProviderConfigResult {
   if (typeof input.protocol !== "string" || input.protocol.length === 0) {
     return { ok: false, code: "invalid_protocol", field: "protocol" };
@@ -202,6 +220,12 @@ export function validateProviderConfig(input: {
     return { ok: false, code: "invalid_output_tokens", field: "maxOutputTokens" };
   }
 
+  const imageInput = parseInputOverride(input.imageInput);
+  if (imageInput === null)
+    return { ok: false, code: "invalid_input_override", field: "imageInput" };
+  const pdfInput = parseInputOverride(input.pdfInput);
+  if (pdfInput === null) return { ok: false, code: "invalid_input_override", field: "pdfInput" };
+
   return {
     ok: true,
     value: {
@@ -217,8 +241,17 @@ export function validateProviderConfig(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { reasoningEffort: input.reasoningEffort as ReasoningEffort }),
+      ...(imageInput === undefined ? {} : { imageInput }),
+      ...(pdfInput === undefined ? {} : { pdfInput }),
     },
   };
+}
+
+function parseInputOverride(value: unknown): ProviderInputOverride | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && (INPUT_OVERRIDES as readonly string[]).includes(value)
+    ? (value as ProviderInputOverride)
+    : null;
 }
 
 /**
@@ -245,6 +278,8 @@ export function readProviderConfig(settings: unknown): ProviderConfigResult {
     contextWindow: record["contextWindow"],
     contextWindowSource: record["contextWindowSource"],
     reasoningEffort: record["reasoningEffort"],
+    imageInput: record["imageInput"],
+    pdfInput: record["pdfInput"],
   });
 }
 

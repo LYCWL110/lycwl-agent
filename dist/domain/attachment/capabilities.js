@@ -21,16 +21,20 @@ const PROTOCOL_MODALITIES = {
  * declaration. A missing catalog entry is unknown, not unsupported, so callers
  * can use a path reference and still let the user configure an override later.
  */
-export function resolveInputCapability(protocol, model, kind, catalog, providerModels) {
+export function resolveInputCapability(protocol, model, kind, catalog, providerModels, override) {
     if (kind === "text" || kind === "binary")
         return "unsupported";
     if (!PROTOCOL_MODALITIES[protocol].includes(kind))
+        return "unsupported";
+    if (override === "supported")
+        return "supported";
+    if (override === "unsupported")
         return "unsupported";
     const declared = providerModels?.get(model) ?? catalog.get(model);
     if (declared === undefined)
         return "unknown";
     return declared.has(kind) ? "supported" : "unsupported";
 }
-export function supportsNativeInput(protocol, model, kind, catalog = new Map(), providerModels) {
-    return resolveInputCapability(protocol, model, kind, catalog, providerModels) === "supported";
+export function supportsNativeInput(protocol, model, kind, catalog = new Map(), providerModels, override) {
+    return (resolveInputCapability(protocol, model, kind, catalog, providerModels, override) === "supported");
 }

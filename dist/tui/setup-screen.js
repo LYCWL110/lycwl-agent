@@ -1,7 +1,7 @@
 import { Box, Text, useInput } from "ink";
 import { createElement, useState } from "react";
 import { DEFAULT_CONTEXT_WINDOW, } from "../domain/config/model-context.js";
-import { maskSecret, protocolReasoningEfforts, SUPPORTED_PROTOCOLS, } from "../domain/config/provider-config.js";
+import { INPUT_OVERRIDES, maskSecret, protocolReasoningEfforts, SUPPORTED_PROTOCOLS, } from "../domain/config/provider-config.js";
 import { ConfigChrome, clipText, colorProps, useViewport } from "./chrome.js";
 import { colorFor, detectCapabilities, rowStyle } from "./palette.js";
 import { characters, editText } from "./text-edit.js";
@@ -23,6 +23,8 @@ const FIELD_ORDER = [
     "apiKey",
     "model",
     "reasoningEffort",
+    "imageInput",
+    "pdfInput",
     "contextWindow",
     "maxOutputTokens",
     "credentialRef",
@@ -34,6 +36,8 @@ const FIELD_LABEL = {
     credentialRef: "Credential reference",
     apiKey: "API key",
     reasoningEffort: "Reasoning",
+    imageInput: "Images",
+    pdfInput: "PDF input",
     contextWindow: "Context tokens",
     maxOutputTokens: "Output tokens",
 };
@@ -50,6 +54,8 @@ export function SetupScreen(props) {
         apiKey: props.initial.apiKey ?? "",
         credentialRef: props.initial.credentialRef ?? "provider-main",
         reasoningEffort: props.initial.reasoningEffort ?? "default",
+        imageInput: props.initial.imageInput ?? "auto",
+        pdfInput: props.initial.pdfInput ?? "auto",
         contextWindow: props.initial.contextWindow == null ? "" : String(props.initial.contextWindow),
         ...(props.initial.contextWindowSource === undefined
             ? {}
@@ -66,6 +72,8 @@ export function SetupScreen(props) {
         credentialRef: characters(props.initial.credentialRef ?? "provider-main").length,
         apiKey: characters(props.initial.apiKey ?? "").length,
         reasoningEffort: 0,
+        imageInput: 0,
+        pdfInput: 0,
         contextWindow: String(props.initial.contextWindow ?? "").length,
         maxOutputTokens: String(props.initial.maxOutputTokens ?? 4096).length,
     });
@@ -112,6 +120,16 @@ export function SetupScreen(props) {
             };
         });
     }
+    function cycleInputOverride(field, delta) {
+        setDraft((current) => {
+            const index = INPUT_OVERRIDES.indexOf(current[field] ?? "auto");
+            return {
+                ...current,
+                [field]: INPUT_OVERRIDES[(index + delta + INPUT_OVERRIDES.length) % INPUT_OVERRIDES.length] ??
+                    "auto",
+            };
+        });
+    }
     useInput((input, key) => {
         if (props.busy)
             return;
@@ -149,6 +167,10 @@ export function SetupScreen(props) {
                 cycleProtocol(1);
             else if (focus === "reasoningEffort")
                 cycleReasoning(1);
+            else if (focus === "imageInput")
+                cycleInputOverride("imageInput", 1);
+            else if (focus === "pdfInput")
+                cycleInputOverride("pdfInput", 1);
             else
                 setEditing((current) => !current);
             return;
@@ -166,6 +188,11 @@ export function SetupScreen(props) {
         if (focus === "reasoningEffort") {
             if (key.leftArrow || key.rightArrow || input === " ")
                 cycleReasoning(key.leftArrow ? -1 : 1);
+            return;
+        }
+        if (focus === "imageInput" || focus === "pdfInput") {
+            if (key.leftArrow || key.rightArrow || input === " ")
+                cycleInputOverride(focus, key.leftArrow ? -1 : 1);
             return;
         }
         if (!editing || !FIELD_ORDER.includes(focus))
@@ -190,6 +217,9 @@ export function SetupScreen(props) {
                     current.contextWindow === "")
                 ? { contextWindow: String(DEFAULT_CONTEXT_WINDOW), contextWindowSource: "default" }
                 : {}),
+            ...(field === "model" && next.value !== current.model
+                ? { imageInput: "auto", pdfInput: "auto" }
+                : {}),
         }));
         setCursors((current) => ({ ...current, [field]: next.cursor }));
     });
@@ -198,12 +228,17 @@ export function SetupScreen(props) {
         field,
         value: field === "reasoningEffort"
             ? `${draft.reasoningEffort ?? "default"}${props.onBrowse ? "" : " (manual)"}`
-            : draft[field],
+            : field === "imageInput" || field === "pdfInput"
+                ? `${draft[field] ?? "auto"}${draft[field] === undefined || draft[field] === "auto" ? " (catalog)" : ""}`
+                : draft[field],
         focused: focus === field,
         editing: editing && focus === field,
         cursor: cursors[field],
         stored: field === "apiKey" && props.hasStoredCredential,
-        required: field !== "reasoningEffort" && !(field === "apiKey" && props.hasStoredCredential),
+        required: field !== "reasoningEffort" &&
+            field !== "imageInput" &&
+            field !== "pdfInput" &&
+            !(field === "apiKey" && props.hasStoredCredential),
         error: props.error !== null && props.error.field === field ? props.error.code : null,
         capabilities,
         width,
@@ -213,9 +248,17 @@ export function SetupScreen(props) {
         key: action,
         bold: focus === action,
         ...colorProps(colorFor(focus === action ? "secondary" : "dim", capabilities)),
-    }, `${focus === action ? "▸" : " "} ${action === "save" ? "Save" : action === "discard" ? "Discard" : "Models / catalog"}`)), h(Text, colorProps(colorFor("dim", capabilities)), editing
-        ? "Editing · ← → Home/End · Ctrl+U clear"
-        : "↑ ↓ Tab select · Enter edit · ← → protocol"), h(Text, colorProps(colorFor("dim", capabilities)), editing ? "Enter finish · Ctrl+S save · Esc finish" : "s / Ctrl+S save · Esc discards"), ...props.warnings.map((warning, index) => h(Box, { key: `warn-${index}`, marginTop: index === 0 ? 1 : 0 }, h(Text, colorProps(colorFor("secondary", capabilities)), `warning: ${warning}`))), props.saveError
+    }, `${focus === action ? "▸" : " "} ${action === "save" ? "Save" : action === "discard" ? "Discard" : "Models / catalog"}`)), viewport.rows < 26
+        ? h(Text, colorProps(colorFor("dim", capabilities)), editing
+            ? "Editing · Enter finish · Ctrl+S save"
+            : width < 60
+                ? "Enter edit · Ctrl+S save"
+                : "↑ ↓ Tab · Enter edit · ← → cycle · Ctrl+S save · Esc discards")
+        : h(Box, { flexDirection: "column" }, h(Text, colorProps(colorFor("dim", capabilities)), editing
+            ? "Editing · ← → Home/End · Ctrl+U clear"
+            : "↑ ↓ Tab select · Enter edit · ← → protocol"), h(Text, colorProps(colorFor("dim", capabilities)), editing
+            ? "Enter finish · Ctrl+S save · Esc finish"
+            : "s / Ctrl+S save · Esc discards")), ...props.warnings.map((warning, index) => h(Box, { key: `warn-${index}`, marginTop: index === 0 ? 1 : 0 }, h(Text, colorProps(colorFor("secondary", capabilities)), `warning: ${warning}`))), props.saveError
         ? h(Text, colorProps(colorFor("tertiary", capabilities)), `Save failed: ${props.saveError}`)
         : null, props.busy ? h(Text, colorProps(colorFor("secondary", capabilities)), "Saving…") : null));
 }

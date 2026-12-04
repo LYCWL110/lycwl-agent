@@ -6,6 +6,7 @@ import { insertTopLevelValue, replaceTopLevelValue } from "../domain/config/json
 import type { ContextWindowSource } from "../domain/config/model-context.ts";
 import {
   type ProviderConfigResult,
+  type ProviderInputOverride,
   type ReasoningEffort,
   readProviderConfig,
   validateProviderConfig,
@@ -37,6 +38,8 @@ export type SaveSetupResult =
         credentialRef: string;
         maxOutputTokens: number;
         reasoningEffort?: ReasoningEffort;
+        imageInput?: ProviderInputOverride;
+        pdfInput?: ProviderInputOverride;
       }>;
       credentialWritten: boolean;
       document: ConfigDocument | null;
@@ -96,6 +99,8 @@ export async function saveSetup(input: {
         : existing.ok
           ? existing.value.reasoningEffort
           : undefined),
+    imageInput: input.draft.imageInput ?? (existing.ok ? existing.value.imageInput : undefined),
+    pdfInput: input.draft.pdfInput ?? (existing.ok ? existing.value.pdfInput : undefined),
   });
   if (!validated.ok) {
     const field = mapField(validated.field);
@@ -124,6 +129,8 @@ export async function saveSetup(input: {
       ? {}
       : { contextWindowSource: config.contextWindowSource }),
     ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
+    ...(config.imageInput === undefined ? {} : { imageInput: config.imageInput }),
+    ...(config.pdfInput === undefined ? {} : { pdfInput: config.pdfInput }),
   });
   if (!withProvider.ok) {
     return { ok: false, code: "config_write_failed", detail: withProvider.code };
@@ -202,6 +209,8 @@ export async function saveSetup(input: {
       ...(reread.value.reasoningEffort === undefined
         ? {}
         : { reasoningEffort: reread.value.reasoningEffort }),
+      ...(reread.value.imageInput === undefined ? {} : { imageInput: reread.value.imageInput }),
+      ...(reread.value.pdfInput === undefined ? {} : { pdfInput: reread.value.pdfInput }),
     },
     credentialWritten,
     document: saved.value,
@@ -217,6 +226,8 @@ type ProviderBlock = Readonly<{
   contextWindow: number | null;
   contextWindowSource?: ContextWindowSource;
   reasoningEffort?: ReasoningEffort;
+  imageInput?: ProviderInputOverride;
+  pdfInput?: ProviderInputOverride;
 }>;
 
 /**
@@ -280,6 +291,10 @@ function serializeObjectLiteral(block: ProviderBlock): string {
     ...(block.reasoningEffort === undefined
       ? []
       : [`"reasoningEffort": ${JSON.stringify(block.reasoningEffort)}`]),
+    ...(block.imageInput === undefined
+      ? []
+      : [`"imageInput": ${JSON.stringify(block.imageInput)}`]),
+    ...(block.pdfInput === undefined ? [] : [`"pdfInput": ${JSON.stringify(block.pdfInput)}`]),
   ].join(",\n    ");
   return `{\n    ${inner}\n  }`;
 }
@@ -326,6 +341,8 @@ function mapField(field: string | undefined): SetupField | undefined {
   if (field === "reasoningEffort") return "reasoningEffort";
   if (field === "contextWindow") return "contextWindow";
   if (field === "maxOutputTokens") return "maxOutputTokens";
+  if (field === "imageInput") return "imageInput";
+  if (field === "pdfInput") return "pdfInput";
   return undefined;
 }
 

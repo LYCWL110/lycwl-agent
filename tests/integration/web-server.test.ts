@@ -74,6 +74,8 @@ const DEFAULT_CONFIGURATION: WebConfiguration = {
   contextWindow: null,
   contextWindowSource: null,
   reasoningEffort: null,
+  imageInput: null,
+  pdfInput: null,
   hasCredential: false,
 };
 
@@ -625,6 +627,8 @@ describe("web server: configuration and model discovery", () => {
     contextWindow: 128000,
     contextWindowSource: "manual",
     reasoningEffort: "high",
+    imageInput: null,
+    pdfInput: null,
     hasCredential: true,
   };
 
@@ -1034,6 +1038,50 @@ describe("web server: configuration and model discovery", () => {
       },
       {
         attachments: fakeAttachments({ fromPath: async () => attachment }),
+      },
+    );
+  });
+
+  it("re-checks the configured image override on every send", async () => {
+    const image: WebAttachment = {
+      id: "image-1",
+      name: "image.png",
+      path: "/workspace/image.png",
+      mediaType: "image/png",
+      bytes: 7,
+      kind: "image",
+    };
+    let imageInput: "auto" | "supported" | "unsupported" = "supported";
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const payload = { text: "inspect", attachments: [{ path: image.path }] };
+        const first = await request(baseUrl, "POST", "/api/message", { payload });
+        assert.equal(first.status, 202);
+        assert.deepEqual(controller.calls.submit[0]?.images, [
+          { mediaType: "image/png", base64: "cHJldmlldw==" },
+        ]);
+
+        imageInput = "unsupported";
+        const second = await request(baseUrl, "POST", "/api/message", { payload });
+        assert.equal(second.status, 202);
+        assert.equal(controller.calls.submit[1]?.images, undefined);
+        assert.match(controller.calls.submit[1]?.text ?? "", /image\.png/u);
+      },
+      {
+        attachments: fakeAttachments({
+          fromPath: async () => image,
+          readBytes: async () => Buffer.from("preview"),
+        }),
+        configuration: fakeConfiguration({
+          read: async () => ({
+            ...DEFAULT_CONFIGURATION,
+            configured: true,
+            protocol: "anthropic_messages",
+            model: "unknown-model",
+            hasCredential: true,
+            imageInput,
+          }),
+        }),
       },
     );
   });

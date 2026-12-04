@@ -1,4 +1,4 @@
-import type { SupportedProtocol } from "../config/provider-config.ts";
+import type { ProviderInputOverride, SupportedProtocol } from "../config/provider-config.ts";
 import { type Attachment, isNativeImageType } from "./attachment.ts";
 import {
   type AttachmentProviderPolicies,
@@ -72,6 +72,8 @@ export function getAttachmentDeliveryPolicy(
     protocol: SupportedProtocol | null;
     model: string | null;
     baseUrl: string | null;
+    imageInput?: ProviderInputOverride | null;
+    pdfInput?: ProviderInputOverride | null;
   }> | null,
   catalog: CapabilityCatalog,
   nativePdfMaxBytes: number,
@@ -84,6 +86,8 @@ export function getAttachmentDeliveryPolicy(
     model: config?.model ?? null,
     catalog,
     ...(provider === undefined ? {} : { providerModels: provider.models }),
+    ...(config?.imageInput == null ? {} : { imageInput: config.imageInput }),
+    ...(config?.pdfInput == null ? {} : { pdfInput: config.pdfInput }),
     nativePdfMaxBytes: Math.min(
       nativePdfMaxBytes,
       provider?.nativePdfMaxBytes ?? nativePdfMaxBytes,
@@ -97,16 +101,25 @@ export function resolveAttachmentDelivery(input: {
   model: string | null;
   catalog: CapabilityCatalog;
   providerModels?: CapabilityCatalog;
+  imageInput?: ProviderInputOverride;
+  pdfInput?: ProviderInputOverride;
   nativePdfMaxBytes: number;
 }): AttachmentDelivery {
   const { attachment, protocol, model, catalog, nativePdfMaxBytes } = input;
   if (protocol === null || model === null) return { mode: "path", reason: "unconfigured" };
+  const override =
+    attachment.kind === "image"
+      ? input.imageInput
+      : attachment.kind === "pdf"
+        ? input.pdfInput
+        : undefined;
   const capability = resolveInputCapability(
     protocol,
     model,
     attachment.kind,
     catalog,
     input.providerModels,
+    override === undefined || override === "auto" ? undefined : override,
   );
   if (capability === "unknown") return { mode: "path", reason: "unknown" };
   if (capability !== "supported") return { mode: "path", reason: "unsupported" };

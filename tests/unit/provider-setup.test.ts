@@ -144,6 +144,24 @@ describe("provider config validation", () => {
     assert.equal(maskSecret("a").length, maskSecret("aaaaaaaaaaaa").length);
   });
 
+  it("validates and reads explicit input overrides", () => {
+    const accepted = validateProviderConfig({
+      ...base,
+      imageInput: "supported",
+      pdfInput: "unsupported",
+    });
+    assert.equal(accepted.ok, true);
+    if (!accepted.ok) return;
+    assert.equal(accepted.value.imageInput, "supported");
+    assert.equal(accepted.value.pdfInput, "unsupported");
+
+    const invalid = validateProviderConfig({ ...base, imageInput: "yes" });
+    assert.equal(invalid.ok, false);
+    if (invalid.ok) return;
+    assert.equal(invalid.code, "invalid_input_override");
+    assert.equal(invalid.field, "imageInput");
+  });
+
   it("reads a provider block out of a settings document", () => {
     const result = readProviderConfig({
       provider: {
@@ -151,9 +169,14 @@ describe("provider config validation", () => {
         baseUrl: "https://api.anthropic.com",
         model: "claude-test",
         credentialRef: "provider-main",
+        imageInput: "supported",
+        pdfInput: "auto",
       },
     });
     assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.value.imageInput, "supported");
+    assert.equal(result.value.pdfInput, "auto");
   });
 
   it("reports a missing provider block", () => {
@@ -177,6 +200,8 @@ describe("setup save", () => {
         model: "claude-test",
         credentialRef: "provider-main",
         apiKey: "sk-test-secret",
+        imageInput: "supported",
+        pdfInput: "unsupported",
       },
       vault,
       store,
@@ -211,6 +236,8 @@ describe("setup save", () => {
     if (!provider.ok) return;
     assert.equal(provider.value.model, "claude-test");
     assert.equal(provider.value.credentialRef, result.config.credentialRef);
+    assert.equal(provider.value.imageInput, "supported");
+    assert.equal(provider.value.pdfInput, "unsupported");
     assert.match(provider.value.credentialRef, /^provider-/u);
   });
 

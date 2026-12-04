@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import type { Attachment } from "../../src/domain/attachment/attachment.ts";
 import type { CapabilityCatalog, InputModality } from "../../src/domain/attachment/capabilities.ts";
 import {
+  getAttachmentDeliveryPolicy,
   planAttachmentDelivery,
   resolveAttachmentDelivery,
 } from "../../src/domain/attachment/delivery.ts";
@@ -126,6 +127,109 @@ describe("attachment delivery", () => {
       mode: "path",
       reason: "unsupported",
     });
+  });
+
+  it("lets the user override an unknown model for images and PDFs", () => {
+    const base = {
+      protocol: "anthropic_messages" as const,
+      model: "unknown-model",
+      catalog,
+      nativePdfMaxBytes: 1024,
+    };
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        ...base,
+        attachment: attachment({ kind: "image", mediaType: "image/png" }),
+        imageInput: "supported",
+      }),
+      { mode: "native", reason: "supported" },
+    );
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        ...base,
+        attachment: attachment({ kind: "pdf", mediaType: "application/pdf" }),
+        pdfInput: "supported",
+      }),
+      { mode: "native", reason: "supported" },
+    );
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        ...base,
+        attachment: attachment({ kind: "image", mediaType: "image/png" }),
+        imageInput: "unsupported",
+      }),
+      { mode: "path", reason: "unsupported" },
+    );
+  });
+
+  it("prepares native media for an override before the send", async () => {
+    const media = await prepareAttachmentMedia(
+      [
+        attachment({ kind: "image", mediaType: "image/png", bytes: 3 }),
+        attachment({ kind: "pdf", mediaType: "application/pdf", name: "report.pdf", bytes: 3 }),
+      ],
+      {
+        protocol: "anthropic_messages",
+        model: "unknown-model",
+        catalog: new Map(),
+        imageInput: "supported",
+        pdfInput: "supported",
+        nativePdfMaxBytes: 1024,
+      },
+      async () => Buffer.from("abc"),
+    );
+    assert.deepEqual(media.images, [{ mediaType: "image/png", base64: "YWJj" }]);
+    assert.deepEqual(media.documents, [
+      { name: "report.pdf", mediaType: "application/pdf", base64: "YWJj" },
+    ]);
+  });
+
+  it("does not let an override bypass the protocol boundary or size limit", () => {
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        attachment: attachment({ kind: "pdf", mediaType: "application/pdf" }),
+        protocol: "openai_chat",
+        model: "unknown-model",
+        catalog,
+        pdfInput: "supported",
+        nativePdfMaxBytes: 1024,
+      }),
+      { mode: "path", reason: "unsupported" },
+    );
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        attachment: attachment({ kind: "pdf", mediaType: "application/pdf", bytes: 2048 }),
+        protocol: "openai_responses",
+        model: "unknown-model",
+        catalog,
+        pdfInput: "supported",
+        nativePdfMaxBytes: 1024,
+      }),
+      { mode: "path", reason: "too_large" },
+    );
+  });
+
+  it("carries configured overrides into the shared delivery policy", () => {
+    const policy = getAttachmentDeliveryPolicy(
+      {
+        protocol: "openai_responses",
+        model: "unknown-model",
+        baseUrl: "https://example.test/v1",
+        imageInput: "supported",
+        pdfInput: "unsupported",
+      },
+      catalog,
+      1024,
+    );
+    assert.equal(policy.imageInput, "supported");
+    assert.equal(policy.pdfInput, "unsupported");
+    assert.deepEqual(
+      resolveAttachmentDelivery({
+        ...policy,
+        attachment: attachment({ kind: "image", mediaType: "image/png" }),
+      }),
+      { mode: "native", reason: "supported" },
+    );
   });
 
   it("keeps a PDF on the path when it exceeds the native limit", () => {

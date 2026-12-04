@@ -573,6 +573,7 @@ export async function selectRuntime(options: SelectRuntimeOptions): Promise<Runt
             attachmentProvider === null
               ? undefined
               : options.attachmentProviderPolicies?.get(attachmentProvider)?.models,
+            effectiveConfig.imageInput,
           ),
           // No interactive channel is attached to this gate, so it denies. Tools
           // that require approval still suspend and reach the TUI.

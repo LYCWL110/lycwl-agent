@@ -87,21 +87,25 @@ Both front ends accept local files as task attachments:
 - TUI: `/attach <path>` adds a path, and `@path` mentions attach a file in the
   same send. A terminal drop arrives as a paste; a `file:` URI or a single quoted
   path is attached automatically. `/detach` clears them and `/detach <index>`
-  removes one. `Ctrl+V`
-  pastes clipboard images and stores the bytes as a managed copy so a path
+  removes one. `Ctrl+V` pastes clipboard images and stores the bytes as a managed
+  copy so a path
   fallback exists. If the current model has no native image input, images are
   not sent inline and the path is used instead. Each attachment shows whether the
   next send will use native input or the path fallback; the reason (unknown,
-  unsupported, oversized) is included when it falls back.
+  unsupported, oversized) is included when it falls back. The setup screen's
+  `Images` and `PDF input` fields override the catalogue per model; `auto`
+  follows models.dev / `capabilities.jsonc`.
 - Web: the paperclip uploads a file, and the folder button opens a path form
   instead of a browser prompt. File bytes use a raw request body rather than
   client-side base64. Uploaded files are stored under `.lycwl/attachments` in
   the workspace; that directory is gitignored. A path outside the workspace is
   refused unless the form's copy option is ticked, which copies it into managed
   storage and leaves the original alone. File chips show the same
-  native/path delivery hint. Managed copies are removed when their Session is
-  deleted. `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`
-  override the default 512 MiB quota and 30-day expiry.
+  native/path delivery hint. Settings exposes the same `Images` and `PDF input`
+  overrides, and every send rebuilds the policy from the current settings.
+  Managed copies are removed when their Session is deleted.
+  `LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS` override the
+  default 512 MiB quota and 30-day expiry.
   `LYCWL_NATIVE_PDF_MAX_BYTES` overrides the 8 MiB native PDF limit, and
   `LYCWL_OCR_LANG` selects the tesseract language for `read_pdf` OCR.
 
@@ -154,6 +158,10 @@ modalities for one model:
 ```jsonc
 { "models": { "model-id": ["text", "image", "pdf"] } }
 ```
+
+The same model can be set from the TUI setup screen or Web settings with the
+`Images` and `PDF input` fields. `auto` uses the catalogue; `supported` forces
+native input when the protocol supports it; `unsupported` always sends a path.
 
 ## Platform behaviour
 

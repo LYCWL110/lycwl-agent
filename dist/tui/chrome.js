@@ -132,5 +132,5 @@ export function ConfigChrome(props) {
         width,
         compact: viewport.rows < 34,
         animated: props.animated,
-    }), h(Box, { width, flexDirection: "column", marginTop: 1 }, h(Text, { bold: true, ...colorProps(colorFor("secondary", props.capabilities)) }, clipText(`● Settings  ──  ◉ ${props.title}`, width)), h(Text, colorProps(colorFor("faint", props.capabilities)), "─".repeat(width)), props.children));
+    }), h(Box, { width, flexDirection: "column", marginTop: viewport.rows < 26 ? 0 : 1 }, h(Text, { bold: true, ...colorProps(colorFor("secondary", props.capabilities)) }, clipText(`● Settings  ──  ◉ ${props.title}`, width)), h(Text, colorProps(colorFor("faint", props.capabilities)), "─".repeat(width)), props.children));
 }

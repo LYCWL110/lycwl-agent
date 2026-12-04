@@ -20,7 +20,11 @@ import type { Attachment } from "../domain/attachment/attachment.ts";
 import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
 import type { ContextWindowSource } from "../domain/config/model-context.ts";
-import type { ReasoningEffort, SupportedProtocol } from "../domain/config/provider-config.ts";
+import type {
+  ProviderInputOverride,
+  ReasoningEffort,
+  SupportedProtocol,
+} from "../domain/config/provider-config.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import type { TuiController } from "../tui/controller.ts";
@@ -206,6 +210,8 @@ export type WebConfigRequest = Readonly<{
   contextWindow?: number;
   contextWindowSource?: ContextWindowSource;
   reasoningEffort?: ReasoningEffort;
+  imageInput?: ProviderInputOverride;
+  pdfInput?: ProviderInputOverride;
 }>;
 
 /** Provider settings the browser may read back; the key never crosses the wire. */
@@ -217,6 +223,8 @@ export type WebConfiguration = Readonly<{
   contextWindow: number | null;
   contextWindowSource: ContextWindowSource | null;
   reasoningEffort: ReasoningEffort | null;
+  imageInput: ProviderInputOverride | null;
+  pdfInput: ProviderInputOverride | null;
   hasCredential: boolean;
 }>;
 
