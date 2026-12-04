@@ -4,6 +4,7 @@ import { render } from "ink-testing-library";
 import { createElement, useState } from "react";
 import { describe, expect, it } from "vitest";
 
+import type { ProviderImage } from "../../src/ports/model-provider.ts";
 import { App } from "../../src/tui/app.ts";
 import { cellWidth } from "../../src/tui/chrome.ts";
 import { applyKey, type BrowserState, createBrowserState } from "../../src/tui/config-browser.ts";
@@ -37,6 +38,119 @@ function renderApp(view: TuiViewState, viewport?: { columns: number; rows: numbe
     }),
   );
 }
+
+describe("clipboard attachment removal", () => {
+  for (const [command, expected] of [
+    ["/detach 1", ["2"]],
+    ["/detach", []],
+  ] as const) {
+    it(`${command} removes both the path and the pending image bytes`, async () => {
+      let pasted = 0;
+      const submissions: {
+        text: string;
+        images?: readonly ProviderImage[];
+        paths?: readonly string[];
+      }[] = [];
+      const instance = render(
+        createElement(App, {
+          ...actions,
+          view: EMPTY_VIEW,
+          capabilities: MONO,
+          viewport: { columns: 100, rows: 24 },
+          onPasteImage: async () => {
+            const id = String(++pasted);
+            return {
+              kind: "image" as const,
+              image: { mediaType: "image/png" as const, base64: id },
+              attachment: {
+                id,
+                name: "same.png",
+                path: `/workspace/${id}.png`,
+                mediaType: "image/png",
+                bytes: 1,
+                kind: "image" as const,
+              },
+            };
+          },
+          onSubmit: (text, images, paths) => {
+            submissions.push({ text, ...(images && { images }), ...(paths && { paths }) });
+          },
+        }),
+      );
+      try {
+        await press(instance.stdin, "\u0016");
+        await press(instance.stdin, "\u0016");
+        expect(instance.lastFrame()).toMatch(/\[image\s+×2\]/u);
+        await press(instance.stdin, command);
+        await press(instance.stdin, "\r");
+        await press(instance.stdin, "continue");
+        await press(instance.stdin, "\r");
+        expect(submissions).toHaveLength(1);
+        expect(submissions[0]?.text).toContain("continue");
+        expect(submissions[0]?.text).not.toContain("/workspace/1.png");
+        expect(submissions[0]?.images?.map(({ base64 }) => base64) ?? []).toEqual(expected);
+        expect(submissions[0]?.paths ?? []).toEqual(expected.map((id) => `/workspace/${id}.png`));
+      } finally {
+        instance.unmount();
+      }
+    });
+  }
+
+  it("keeps /detach indices aligned with path attachments when a clipboard image has no path", async () => {
+    const submissions: { text: string; paths: readonly string[] | undefined }[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: async (): Promise<{ kind: "image"; image: ProviderImage }> => ({
+          kind: "image",
+          image: { mediaType: "image/png", base64: "AAAA" },
+        }),
+        onSubmit: (text, _images, paths) => {
+          submissions.push({ text, paths });
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "/attach notes.txt");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "/detach 1");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "continue");
+      await press(instance.stdin, "\r");
+      expect(submissions).toEqual([{ text: "continue", paths: undefined }]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("does not add a clipboard image that finishes loading after /detach clears the draft", async () => {
+    const clipboard = Promise.withResolvers<{ kind: "image"; image: ProviderImage }>();
+    const submissions: (readonly ProviderImage[] | undefined)[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: () => clipboard.promise,
+        onSubmit: (_text, images) => {
+          submissions.push(images);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "/detach");
+      await press(instance.stdin, "\r");
+      clipboard.resolve({ kind: "image", image: { mediaType: "image/png", base64: "AAAA" } });
+      await press(instance.stdin, "continue");
+      await press(instance.stdin, "\r");
+      expect(submissions).toEqual([undefined]);
+    } finally {
+      instance.unmount();
+    }
+  });
+});
 
 const TOOL_VIEW: TuiViewState = {
   ...EMPTY_VIEW,

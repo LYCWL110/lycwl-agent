@@ -160,7 +160,6 @@ const state = {
   snapshot: null,
   connected: false,
   sending: false,
-  images: [],
   attachments: [],
   shutdown: false,
   theme: "blue",
@@ -570,7 +569,6 @@ function applySnapshot(next) {
   setConnectionState(true);
 
   if (previousSessionId !== null && next.sessionId !== previousSessionId) {
-    state.images = [];
     state.attachments = [];
     attachKey = "";
     questionState = { questionId: "", version: -1, selected: new Set() };
@@ -1506,7 +1504,7 @@ function renderComposer(snapshot) {
   dom.composerHint.hidden = waitingMode || shutdown;
   dom.shutdownNotice.hidden = !shutdown;
   dom.attachChips.hidden =
-    shutdown || (state.images.length === 0 && state.attachments.length === 0);
+    shutdown || state.attachments.length === 0;
 
   const unconfigured =
     snapshot.demo === true ||
@@ -1581,57 +1579,38 @@ function deliveryTitle(attachment) {
 }
 
 function renderAttachChips() {
-  const key = [
-    state.images.map((image) => `${image.name}:${image.base64.length}`).join("\u001f"),
-    state.attachments.map((attachment) => `${attachment.id}:${attachment.path}`).join("\u001f"),
-  ].join("\u001e");
+  const key = state.attachments.map((attachment) => `${attachment.id}:${attachment.path}`).join("\u001f");
   if (key === attachKey) return;
   attachKey = key;
   dom.attachChips.replaceChildren();
-  if (state.images.length === 0 && state.attachments.length === 0) {
+  if (state.attachments.length === 0) {
     dom.attachChips.hidden = true;
     return;
   }
   dom.attachChips.hidden = state.shutdown;
-  state.images.forEach((image, index) => {
-    const chip = el("div", "attach-chip");
-    const thumbnail = el("img");
-    thumbnail.src = image.dataUrl;
-    thumbnail.alt = image.name;
-    thumbnail.title = image.name;
-    const remove = el("button", "attach-remove", "×");
-    remove.type = "button";
-    remove.setAttribute("aria-label", `移除图片：${image.name}`);
-    remove.addEventListener("click", () => {
-      state.images.splice(index, 1);
-      state.attachments = state.attachments.filter((entry) => entry.name !== image.name);
-      attachKey = "";
-      renderAttachChips();
-      renderComposer(state.snapshot ?? {});
-    });
-    chip.append(thumbnail, remove);
-    dom.attachChips.append(chip);
-  });
-  for (const [index, attachment] of state.attachments.entries()) {
-    const hasThumbnail = state.images.some(
-      (image) => image.name === attachment.name && IMAGE_TYPES.has(attachment.mediaType),
-    );
-    if (hasThumbnail) continue;
-    const chip = el("div", "attach-file");
+  for (const attachment of state.attachments) {
+    const chip = el("div", attachment.image ? "attach-chip" : "attach-file");
     chip.title = deliveryTitle(attachment);
     chip.addEventListener("click", () => {
       openAttachmentPreview(attachment);
     });
-    chip.append(el("span", "attach-file-name", attachment.name));
-    chip.append(
-      el("span", "attach-file-meta", `${formatBytes(attachment.bytes)}${deliveryBadge(attachment)}`),
-    );
+    if (attachment.image) {
+      const thumbnail = el("img");
+      thumbnail.src = attachment.image.dataUrl;
+      thumbnail.alt = attachment.name;
+      chip.append(thumbnail);
+    } else {
+      chip.append(el("span", "attach-file-name", attachment.name));
+      chip.append(
+        el("span", "attach-file-meta", `${formatBytes(attachment.bytes)}${deliveryBadge(attachment)}`),
+      );
+    }
     const remove = el("button", "attach-remove", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `移除文件：${attachment.name}`);
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
-      state.attachments.splice(index, 1);
+      state.attachments = state.attachments.filter((entry) => entry !== attachment);
       attachKey = "";
       renderAttachChips();
       renderComposer(state.snapshot ?? {});
@@ -1705,15 +1684,14 @@ async function handleSend() {
     return;
   }
 
-  if (text.length === 0 && state.images.length === 0 && state.attachments.length === 0) {
+  if (text.length === 0 && state.attachments.length === 0) {
     showToast("请输入内容或附加文件。", "warn");
     return;
   }
 
-  const images = state.images.map((image) => ({
-    mediaType: image.mediaType,
-    base64: image.base64,
-  }));
+  const images = state.attachments.flatMap(({ image }) =>
+    image ? [{ mediaType: image.mediaType, base64: image.base64 }] : [],
+  );
   const attachments = state.attachments.map((attachment) => ({ path: attachment.path }));
   state.sending = true;
   if (snapshot !== null) renderComposer(snapshot);
@@ -1729,7 +1707,6 @@ async function handleSend() {
   }
 
   dom.composerInput.value = "";
-  state.images = [];
   state.attachments = [];
   attachKey = "";
   autoGrowComposer();
@@ -1761,6 +1738,8 @@ async function handleSlashCommand(raw) {
 }
 
 async function addFiles(fileList) {
+  const sessionId = state.snapshot?.sessionId;
+  let imageCount = state.attachments.filter((attachment) => attachment.image).length;
   const files = [...fileList];
   for (const file of files) {
     if (file.size > MAX_FILE_BYTES) {
@@ -1768,32 +1747,32 @@ async function addFiles(fileList) {
       continue;
     }
     const payload = await uploadRawAttachment(file);
+    if (state.snapshot?.sessionId !== sessionId) return;
     if (payload === null) continue;
-    rememberAttachment(payload);
+    let image;
     if (
       IMAGE_TYPES.has(file.type) &&
-      state.images.length < MAX_IMAGES &&
+      imageCount < MAX_IMAGES &&
       file.size <= MAX_IMAGE_BYTES
     ) {
       const data = await readImageFile(file);
+      if (state.snapshot?.sessionId !== sessionId) return;
       if (data !== null) {
-        state.images.push({
-          name: file.name,
-          mediaType: file.type,
-          base64: data.base64,
-          dataUrl: data.dataUrl,
-        });
+        image = { ...data, mediaType: file.type };
+        imageCount += 1;
       }
     }
+    rememberAttachment(payload, image);
   }
   attachKey = "";
   renderAttachChips();
   if (state.snapshot !== null) renderComposer(state.snapshot);
 }
 
-function rememberAttachment(payload) {
+function rememberAttachment(payload, image) {
   const attachment = { ...payload.attachment };
   if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
+  if (image !== undefined) attachment.image = image;
   state.attachments.push(attachment);
 }
 

@@ -3,8 +3,62 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { createContext, runInContext } from "node:vm";
 
 import { createAssetSource, type WebAssetSource } from "../../src/web/assets.ts";
+
+it("removes only the selected Web attachment from the outgoing body, even with identical names", async () => {
+  const script = await readFile(new URL("../../src/web/static/app.js", import.meta.url), "utf8");
+  const ranges = [
+    ["function renderAttachChips()", "function formatBytes("],
+    ["async function handleSend()", "async function handleSlashCommand("],
+  ] as const;
+  const functions = ranges
+    .map(([start, end]) => script.slice(script.indexOf(start), script.indexOf(end)))
+    .join("\n");
+  const submissions: unknown[] = [];
+  const context = createContext({
+    postJson: async (_: string, body: unknown) => {
+      submissions.push(JSON.parse(JSON.stringify(body)));
+      return { ok: true };
+    },
+  });
+  await runInContext(
+    `
+    ${functions}
+    const state = { snapshot: null, attachments: [] };
+    const API = { message: "/api/message" };
+    let attachKey = "", pendingScroll = false;
+    const renderComposer = () => {}, deliveryTitle = () => "", autoGrowComposer = () => {};
+    const el = () => ({ children: [], append(item) { this.children.push(item); },
+      replaceChildren() { this.children = []; }, setAttribute() {},
+      addEventListener(_event, cb) { this.click = cb; } });
+    const dom = { attachChips: el(), composerInput: { value: "", focus() {} } };
+    async function sendDraft(removeAll) {
+      state.attachments = ["1", "2"].map(id => ({
+        id, name: "same.png", path: "/workspace/" + id + ".png",
+        image: { mediaType: "image/png", base64: id, dataUrl: "" },
+      }));
+      renderAttachChips();
+      const removeFirst = () => dom.attachChips.children[0].children[1].click({ stopPropagation() {} });
+      removeFirst();
+      if (removeAll) removeFirst();
+      dom.composerInput.value = "continue";
+      await handleSend();
+    }
+    (async () => { await sendDraft(false); await sendDraft(true); })();
+  `,
+    context,
+  );
+  assert.deepEqual(submissions, [
+    {
+      text: "continue",
+      images: [{ mediaType: "image/png", base64: "2" }],
+      attachments: [{ path: "/workspace/2.png" }],
+    },
+    { text: "continue" },
+  ]);
+});
 
 /**
  * The static client is served from one directory, so the asset source must not

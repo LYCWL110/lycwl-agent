@@ -1,5 +1,5 @@
 import { Box, Text, useInput, usePaste } from "ink";
-import { createElement, useMemo, useState } from "react";
+import { createElement, useMemo, useRef, useState } from "react";
 import { attachmentKindOf, mediaTypeOf, renderAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { ActivityIndicator } from "./activity-indicator.js";
 import { dragDropPath, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.js";
@@ -101,15 +101,10 @@ export function App(props) {
         ? approvalSelection.choice
         : approvalDefault;
     const approvalChoice = canApprove ? selectedApproval : "deny";
-    /**
-     * Images pasted with Ctrl+V and not yet sent.
-     *
-     * A terminal paste carries text only, so the image is read from the system
-     * clipboard when the user presses the key. It is held here until the next submit
-     * and then cleared, which matches how a text draft behaves.
-     */
-    const [pastedImages, setPastedImages] = useState([]);
-    const [attachedFiles, setAttachedFiles] = useState([]);
+    const [draftAttachments, setDraftAttachments] = useState([]);
+    const attachmentDraftVersion = useRef(0);
+    const attachedFiles = useMemo(() => draftAttachments.filter((entry) => entry.attachment !== undefined), [draftAttachments]);
+    const pastedImages = useMemo(() => draftAttachments.flatMap((entry) => entry.image ?? []), [draftAttachments]);
     const [imageNotice, setImageNotice] = useState(null);
     const draft = editor.value;
     const [scroll, setScroll] = useState(null);
@@ -196,12 +191,15 @@ export function App(props) {
             : { message: result.message };
     }
     async function attachPath(requested) {
+        const version = attachmentDraftVersion.current;
         const result = await resolveAttachment(requested);
+        if (version !== attachmentDraftVersion.current)
+            return;
         if ("message" in result) {
             setImageNotice(result.message);
             return;
         }
-        setAttachedFiles((current) => [...current, result]);
+        setDraftAttachments((current) => [...current, result]);
         setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B · ${describeDelivery(result.delivery)}`);
     }
     async function submit(text) {
@@ -219,23 +217,35 @@ export function App(props) {
         if (detach !== null) {
             const index = detach[1] === undefined ? 0 : Number(detach[1]);
             if (index === 0) {
-                setAttachedFiles([]);
+                attachmentDraftVersion.current += 1;
+                setDraftAttachments([]);
                 setImageNotice("attachments cleared");
             }
             else {
-                setAttachedFiles((current) => current.filter((_, position) => position !== index - 1));
-                setImageNotice(`removed attachment ${index}`);
+                // The composer lists path attachments first. Clipboard-only images follow that list.
+                const selected = [
+                    ...attachedFiles,
+                    ...draftAttachments.filter((entry) => entry.attachment === undefined),
+                ][index - 1];
+                if (selected !== undefined) {
+                    attachmentDraftVersion.current += 1;
+                    setDraftAttachments((current) => current.filter((entry) => entry !== selected));
+                }
+                setImageNotice(selected === undefined ? `no attachment ${index}` : `removed attachment ${index}`);
             }
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
             return;
         }
         const mentions = extractMentionPaths(trimmed);
+        const version = attachmentDraftVersion.current;
         const mentioned = [];
         let sendText = trimmed;
         if (mentions.length > 0) {
             for (const requested of mentions) {
                 const result = await resolveAttachment(requested);
+                if (version !== attachmentDraftVersion.current)
+                    return;
                 if ("message" in result) {
                     setImageNotice(`${requested}: ${result.message}`);
                     setEditor({ value: text, cursor: characters(text).length });
@@ -251,8 +261,8 @@ export function App(props) {
         const block = renderAttachmentBlock(files);
         const submitted = block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
-        setPastedImages([]);
-        setAttachedFiles([]);
+        attachmentDraftVersion.current += 1;
+        setDraftAttachments([]);
         setImageNotice(null);
         setScroll(null);
         void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path), files.length === 0 ? undefined : files)).then((accepted) => {
@@ -309,18 +319,12 @@ export function App(props) {
             const read = props.onPasteImage;
             if (read === undefined)
                 return;
+            const version = attachmentDraftVersion.current;
             void read().then((result) => {
+                if (version !== attachmentDraftVersion.current)
+                    return;
                 if (result.kind === "image") {
-                    setPastedImages((current) => [...current, result.image]);
-                    if (result.attachment !== undefined) {
-                        setAttachedFiles((current) => [
-                            ...current,
-                            {
-                                attachment: result.attachment,
-                                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
-                            },
-                        ]);
-                    }
+                    setDraftAttachments((current) => [...current, result]);
                     setImageNotice(null);
                     return;
                 }
@@ -401,7 +405,7 @@ export function App(props) {
             const text = draft.trim();
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
-            if (text.length === 0 && attachedFiles.length === 0)
+            if (text.length === 0 && draftAttachments.length === 0)
                 return;
             if (view.pendingQuestion !== null)
                 props.onAnswer(text);

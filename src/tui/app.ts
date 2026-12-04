@@ -1,5 +1,5 @@
 import { Box, Text, useInput, usePaste } from "ink";
-import { createElement, type ReactElement, useMemo, useState } from "react";
+import { createElement, type ReactElement, useMemo, useRef, useState } from "react";
 import {
   type Attachment,
   attachmentKindOf,
@@ -75,16 +75,18 @@ function stripQuotes(value: string): string {
 }
 
 type DraftAttachment = Readonly<{
-  attachment: Attachment;
+  attachment?: Attachment;
   delivery?: AttachmentDelivery;
+  image?: ProviderImage;
 }>;
+type PathAttachment = DraftAttachment & Readonly<{ attachment: Attachment }>;
 
 function describeDelivery(delivery: AttachmentDelivery | undefined): string {
   if (delivery === undefined) return "path";
   return delivery.mode === "native" ? "native" : `path (${delivery.reason})`;
 }
 
-function summarizeAttachments(files: readonly DraftAttachment[]): string | null {
+function summarizeAttachments(files: readonly PathAttachment[]): string | null {
   if (files.length === 0) return null;
   const summary = files
     .map(({ attachment, delivery }) => {
@@ -201,15 +203,17 @@ export function App(props: AppProps): ReactElement {
       ? approvalSelection.choice
       : approvalDefault;
   const approvalChoice: ApprovalChoice = canApprove ? selectedApproval : "deny";
-  /**
-   * Images pasted with Ctrl+V and not yet sent.
-   *
-   * A terminal paste carries text only, so the image is read from the system
-   * clipboard when the user presses the key. It is held here until the next submit
-   * and then cleared, which matches how a text draft behaves.
-   */
-  const [pastedImages, setPastedImages] = useState<readonly ProviderImage[]>([]);
-  const [attachedFiles, setAttachedFiles] = useState<readonly DraftAttachment[]>([]);
+  const [draftAttachments, setDraftAttachments] = useState<readonly DraftAttachment[]>([]);
+  const attachmentDraftVersion = useRef(0);
+  const attachedFiles = useMemo(
+    () =>
+      draftAttachments.filter((entry): entry is PathAttachment => entry.attachment !== undefined),
+    [draftAttachments],
+  );
+  const pastedImages = useMemo(
+    () => draftAttachments.flatMap((entry) => entry.image ?? []),
+    [draftAttachments],
+  );
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const draft = editor.value;
   const [scroll, setScroll] = useState<number | null>(null);
@@ -288,9 +292,7 @@ export function App(props: AppProps): ReactElement {
 
   async function resolveAttachment(
     requested: string,
-  ): Promise<
-    Readonly<{ attachment: Attachment; delivery?: AttachmentDelivery } | { message: string }>
-  > {
+  ): Promise<PathAttachment | { message: string }> {
     if (props.onAttachPath === undefined) return { attachment: fallbackAttachment(requested) };
     const result = await props.onAttachPath(requested);
     return result.ok
@@ -302,12 +304,14 @@ export function App(props: AppProps): ReactElement {
   }
 
   async function attachPath(requested: string): Promise<void> {
+    const version = attachmentDraftVersion.current;
     const result = await resolveAttachment(requested);
+    if (version !== attachmentDraftVersion.current) return;
     if ("message" in result) {
       setImageNotice(result.message);
       return;
     }
-    setAttachedFiles((current) => [...current, result]);
+    setDraftAttachments((current) => [...current, result]);
     setImageNotice(
       `${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B · ${describeDelivery(result.delivery)}`,
     );
@@ -327,22 +331,35 @@ export function App(props: AppProps): ReactElement {
     if (detach !== null) {
       const index = detach[1] === undefined ? 0 : Number(detach[1]);
       if (index === 0) {
-        setAttachedFiles([]);
+        attachmentDraftVersion.current += 1;
+        setDraftAttachments([]);
         setImageNotice("attachments cleared");
       } else {
-        setAttachedFiles((current) => current.filter((_, position) => position !== index - 1));
-        setImageNotice(`removed attachment ${index}`);
+        // The composer lists path attachments first. Clipboard-only images follow that list.
+        const selected = [
+          ...attachedFiles,
+          ...draftAttachments.filter((entry) => entry.attachment === undefined),
+        ][index - 1];
+        if (selected !== undefined) {
+          attachmentDraftVersion.current += 1;
+          setDraftAttachments((current) => current.filter((entry) => entry !== selected));
+        }
+        setImageNotice(
+          selected === undefined ? `no attachment ${index}` : `removed attachment ${index}`,
+        );
       }
       setEditor({ value: "", cursor: 0 });
       setScroll(null);
       return;
     }
     const mentions = extractMentionPaths(trimmed);
+    const version = attachmentDraftVersion.current;
     const mentioned: Attachment[] = [];
     let sendText = trimmed;
     if (mentions.length > 0) {
       for (const requested of mentions) {
         const result = await resolveAttachment(requested);
+        if (version !== attachmentDraftVersion.current) return;
         if ("message" in result) {
           setImageNotice(`${requested}: ${result.message}`);
           setEditor({ value: text, cursor: characters(text).length });
@@ -361,8 +378,8 @@ export function App(props: AppProps): ReactElement {
     const submitted =
       block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
     setEditor({ value: "", cursor: 0 });
-    setPastedImages([]);
-    setAttachedFiles([]);
+    attachmentDraftVersion.current += 1;
+    setDraftAttachments([]);
     setImageNotice(null);
     setScroll(null);
     void Promise.resolve(
@@ -421,18 +438,11 @@ export function App(props: AppProps): ReactElement {
       // the only way to see a pasted picture.
       const read = props.onPasteImage;
       if (read === undefined) return;
+      const version = attachmentDraftVersion.current;
       void read().then((result) => {
+        if (version !== attachmentDraftVersion.current) return;
         if (result.kind === "image") {
-          setPastedImages((current) => [...current, result.image]);
-          if (result.attachment !== undefined) {
-            setAttachedFiles((current) => [
-              ...current,
-              {
-                attachment: result.attachment as Attachment,
-                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
-              },
-            ]);
-          }
+          setDraftAttachments((current) => [...current, result]);
           setImageNotice(null);
           return;
         }
@@ -513,7 +523,7 @@ export function App(props: AppProps): ReactElement {
       const text = draft.trim();
       setEditor({ value: "", cursor: 0 });
       setScroll(null);
-      if (text.length === 0 && attachedFiles.length === 0) return;
+      if (text.length === 0 && draftAttachments.length === 0) return;
       if (view.pendingQuestion !== null) props.onAnswer(text);
       else void submit(text);
       return;
