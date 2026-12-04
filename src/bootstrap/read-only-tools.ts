@@ -86,6 +86,7 @@ export type WorkspaceToolsOptions = Readonly<{
    * performs search natively inside the model request; `web_fetch` stays.
    */
   enableWebSearch?: boolean;
+  imageInputSupported?: boolean;
   /**
    * Register the `skill` tool. It loads a workspace Skill body into context as
    * untrusted project material; it grants no approval or permission.
@@ -169,7 +170,14 @@ export function createWorkspaceTools(options: WorkspaceToolsOptions): ToolExecut
     },
   });
 
-  const readPdf = createReadPdfTool({ workspaceRoot });
+  const readPdf = createReadPdfTool({
+    workspaceRoot,
+    imageInputSupported: options.imageInputSupported === true,
+    ...(options.ownedKeys === undefined ? {} : { ownedKeys: options.ownedKeys }),
+    ...(options.refreshOwnedKeys === undefined
+      ? {}
+      : { refreshOwnedKeys: options.refreshOwnedKeys }),
+  });
   const readDocument = createReadDocumentTool({ workspaceRoot });
 
   const scope = createSearchScope(workspaceRoot, reader, fsAdapter);

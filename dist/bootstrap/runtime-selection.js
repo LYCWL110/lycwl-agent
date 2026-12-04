@@ -10,6 +10,7 @@ import { createGuidanceLoader, renderGuidanceBlock, renderGuidanceUpdateBlock, }
 import { createSkillLoader } from "../adapters/windows/skill-loader.js";
 import { createSyntaxChecker, defaultTscEntry } from "../adapters/windows/syntax-checker.js";
 import { deriveTaskReport } from "../application/task-report/derive-task-report.js";
+import { attachmentProviderKey, supportsNativeInput, } from "../domain/attachment/capabilities.js";
 import { DEFAULT_CONTEXT_WINDOW } from "../domain/config/model-context.js";
 import { readProviderConfig } from "../domain/config/provider-config.js";
 import { computeContextBudget, conservativeEstimate } from "../domain/context/context-budget.js";
@@ -349,6 +350,7 @@ export async function selectRuntime(options) {
         });
         const contextBudget = computed.ok ? computed.value : null;
         const budgetWarning = computed.ok ? null : `model requests blocked (${computed.code})`;
+        const attachmentProvider = attachmentProviderKey(effectiveConfig.baseUrl);
         return {
             kind: "real",
             config: effectiveConfig,
@@ -391,6 +393,9 @@ export async function selectRuntime(options) {
                 extraToolDefinitions: mcpDefinitions,
                 tools: createWorkspaceTools({
                     workspaceRoot: options.workspaceRoot,
+                    imageInputSupported: supportsNativeInput(effectiveConfig.protocol, effectiveConfig.model, "image", options.capabilityCatalog, attachmentProvider === null
+                        ? undefined
+                        : options.attachmentProviderPolicies?.get(attachmentProvider)?.models),
                     // No interactive channel is attached to this gate, so it denies. Tools
                     // that require approval still suspend and reach the TUI.
                     approvals: { decide: async () => "denied" },

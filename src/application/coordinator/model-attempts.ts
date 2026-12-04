@@ -18,6 +18,7 @@ export type ModelAttemptOutcome =
       text: string | null;
       /** Provider-reported token counts; absent means unknown. */
       usage?: TokenUsage;
+      strippedNativeAttachments?: true;
     }>
   | Readonly<{ kind: "authentication_failure"; safeCode: string }>
   | Readonly<{ kind: "invalid_response"; safeCode: string }>
@@ -120,10 +121,12 @@ export async function completeWithBoundedRetries(
       ...(dependencies.signal === undefined ? {} : { signal: dependencies.signal }),
     };
     const provider = dependencies.provider;
+    let outputStarted = false;
     const completion = await untilAborted(
       dependencies.onDelta !== undefined && provider.stream !== undefined
         ? provider.stream(providerRequest, (delta) => {
             if (dependencies.signal?.aborted) return;
+            if (delta.text.length > 0) outputStarted = true;
             dependencies.onDelta?.(delta);
           })
         : provider.complete(providerRequest),
@@ -139,6 +142,7 @@ export async function completeWithBoundedRetries(
         toolCalls: completion.toolCalls,
         text: completion.text,
         ...(completion.usage === undefined ? {} : { usage: completion.usage }),
+        ...(attachmentFallbackUsed ? { strippedNativeAttachments: true as const } : {}),
       };
     }
     if (completion.kind === "authentication_failure") {
@@ -147,11 +151,13 @@ export async function completeWithBoundedRetries(
     if (completion.kind === "invalid_response") {
       if (
         !attachmentFallbackUsed &&
+        !outputStarted &&
+        attemptNo < limit &&
         completion.safeCode.endsWith("_attachment_rejected") &&
         hasNativeAttachments(effectiveConversation)
       ) {
         attachmentFallbackUsed = true;
-        effectiveConversation = stripNativeAttachments(effectiveConversation);
+        effectiveConversation = stripNativeAttachments(effectiveConversation, true);
         continue;
       }
       return { kind: "invalid_response", safeCode: completion.safeCode };
@@ -191,11 +197,19 @@ function hasNativeAttachments(conversation: readonly ProviderConversationItem[])
   );
 }
 
-function stripNativeAttachments(
+export function stripNativeAttachments(
   conversation: readonly ProviderConversationItem[],
-): readonly ProviderConversationItem[] {
+  explain = false,
+): ProviderConversationItem[] {
   return conversation.map((item) =>
-    item.kind === "user" ? { kind: "user" as const, text: item.text } : item,
+    item.kind === "user" && ((item.images?.length ?? 0) > 0 || (item.documents?.length ?? 0) > 0)
+      ? {
+          kind: "user" as const,
+          text: explain
+            ? `${item.text}\n[Attachment delivery] The provider rejected the native media. Use the available paths or PDF text/OCR.`
+            : item.text,
+        }
+      : item,
   );
 }
 

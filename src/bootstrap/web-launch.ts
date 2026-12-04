@@ -4,7 +4,10 @@ import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-l
 import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
-import type { CapabilityCatalog } from "../domain/attachment/capabilities.ts";
+import type {
+  AttachmentProviderPolicies,
+  CapabilityCatalog,
+} from "../domain/attachment/capabilities.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readProviderConfig, validateProviderConfig } from "../domain/config/provider-config.ts";
 import { sessionLabel } from "../domain/session/session-catalog.ts";
@@ -47,6 +50,7 @@ export type WebLaunchOptions = Readonly<{
   configDirectory: string;
   dataDirectory: string;
   capabilityCatalog: CapabilityCatalog;
+  attachmentProviderPolicies?: AttachmentProviderPolicies;
   attachmentQuotaBytes?: number;
   attachmentTtlMs?: number;
   /** Largest PDF sent to the Provider as a native document block. */
@@ -98,6 +102,10 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
       dataDirectory: options.configDirectory,
       stateDirectory: options.dataDirectory,
       settings: current,
+      capabilityCatalog: options.capabilityCatalog,
+      ...(options.attachmentProviderPolicies === undefined
+        ? {}
+        : { attachmentProviderPolicies: options.attachmentProviderPolicies }),
       hasSettings: loaded.ok,
       enableWrites: options.permissionMode === "full",
       enableSkills: options.enableSkills,
@@ -217,7 +225,10 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     const attachmentWarnings =
       chosen.kind === "real"
         ? attachmentAvailabilityWarnings(
-            await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)),
+            await checkAttachmentAvailability(
+              options.workspaceRoot,
+              attachmentsFromEvents(chosen.historyEvents),
+            ),
           )
         : [];
     return {
@@ -263,6 +274,9 @@ export async function launchWeb(options: WebLaunchOptions): Promise<WebLaunch> {
     listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
     attachments: attachmentStore,
     capabilities: options.capabilityCatalog,
+    ...(options.attachmentProviderPolicies === undefined
+      ? {}
+      : { attachmentProviderPolicies: options.attachmentProviderPolicies }),
     ...(options.nativePdfMaxBytes === undefined
       ? {}
       : { nativePdfMaxBytes: options.nativePdfMaxBytes }),

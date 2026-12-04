@@ -12,7 +12,7 @@ import {
 const BODY = JSON.stringify({
   anthropic: {
     models: {
-      "claude-sonnet-5": { modalities: { input: ["text", "image/png", "application/pdf"] } },
+      "claude-sonnet-5": { modalities: { input: ["text", "image", "pdf"] } },
     },
   },
   deepseek: {

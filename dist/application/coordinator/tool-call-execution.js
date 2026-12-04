@@ -390,6 +390,9 @@ async function dispatchAndExecute(dependencies, call, toolCallId, invocation, ap
         toolName: call.toolName,
         status: result.status,
         text: delivery.text,
+        ...(result.status === "succeeded" && !delivery.deliveryBlocked && result.image !== undefined
+            ? { image: result.image }
+            : {}),
         ...(result.discoveredTools === undefined ? {} : { discoveredTools: result.discoveredTools }),
         deliveryBlocked: delivery.deliveryBlocked,
         ...(delivery.deliveryBlocked ? { deliveryBlockReason: delivery.reason } : {}),

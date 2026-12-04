@@ -1038,6 +1038,63 @@ describe("web server: configuration and model discovery", () => {
     );
   });
 
+  it("rechecks the configured model on send and keeps the image path after capability changes", async () => {
+    let model = "vision-model";
+    let reads = 0;
+    const image: WebAttachment = {
+      id: "image-1",
+      name: "image.png",
+      path: "/workspace/image.png",
+      mediaType: "image/png",
+      bytes: 3,
+      kind: "image",
+    };
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const payload = { text: "inspect", attachments: [{ path: image.path }] };
+        const stale = await request(baseUrl, "POST", "/api/message", {
+          payload: { ...payload, sessionId: "a-previous-session" },
+        });
+        assert.equal(stale.status, 409);
+        assert.equal(controller.calls.submit.length, 0);
+        const native = await request(baseUrl, "POST", "/api/message", { payload });
+        assert.equal(native.status, 202);
+        assert.deepEqual(controller.calls.submit[0]?.images, [
+          {
+            mediaType: "image/png",
+            base64: "UE5H",
+          },
+        ]);
+        model = "unknown-model";
+        const fallback = await request(baseUrl, "POST", "/api/message", {
+          payload: { ...payload, images: [{ mediaType: "image/png", base64: "UE5H" }] },
+        });
+        assert.equal(fallback.status, 202);
+        assert.equal(controller.calls.submit[1]?.images, undefined);
+        assert.ok(controller.calls.submit[1]?.text.includes(image.path));
+        assert.equal(reads, 1);
+      },
+      {
+        attachments: fakeAttachments({
+          fromPath: async () => image,
+          readBytes: async () => {
+            reads += 1;
+            return Buffer.from("PNG");
+          },
+        }),
+        configuration: fakeConfiguration({
+          read: async () => ({
+            ...DEFAULT_CONFIGURATION,
+            configured: true,
+            protocol: "anthropic_messages",
+            model,
+          }),
+        }),
+        capabilities: new Map([["vision-model", new Set(["image"] as const)]]),
+      },
+    );
+  });
+
   it("maps an unsupported model list to a readable error", async () => {
     await withFixture(
       async ({ baseUrl }) => {

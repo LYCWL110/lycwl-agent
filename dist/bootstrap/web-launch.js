@@ -45,6 +45,10 @@ export async function launchWeb(options) {
             dataDirectory: options.configDirectory,
             stateDirectory: options.dataDirectory,
             settings: current,
+            capabilityCatalog: options.capabilityCatalog,
+            ...(options.attachmentProviderPolicies === undefined
+                ? {}
+                : { attachmentProviderPolicies: options.attachmentProviderPolicies }),
             hasSettings: loaded.ok,
             enableWrites: options.permissionMode === "full",
             enableSkills: options.enableSkills,
@@ -164,7 +168,7 @@ export async function launchWeb(options) {
             sessionCatalog,
         });
         const attachmentWarnings = chosen.kind === "real"
-            ? attachmentAvailabilityWarnings(await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)))
+            ? attachmentAvailabilityWarnings(await checkAttachmentAvailability(options.workspaceRoot, attachmentsFromEvents(chosen.historyEvents)))
             : [];
         return {
             sessionId,
@@ -204,6 +208,9 @@ export async function launchWeb(options) {
         listen: { hostname: "127.0.0.1", port: options.port ?? 0 },
         attachments: attachmentStore,
         capabilities: options.capabilityCatalog,
+        ...(options.attachmentProviderPolicies === undefined
+            ? {}
+            : { attachmentProviderPolicies: options.attachmentProviderPolicies }),
         ...(options.nativePdfMaxBytes === undefined
             ? {}
             : { nativePdfMaxBytes: options.nativePdfMaxBytes }),

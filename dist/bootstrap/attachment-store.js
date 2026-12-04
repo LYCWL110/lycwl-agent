@@ -3,9 +3,9 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "no
 import { homedir } from "node:os";
 import path from "node:path";
 import { attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.js";
+import { MAX_PATH_ATTACHMENT_BYTES } from "../domain/attachment/limits.js";
 import { CheckedFileError, openCheckedFile, readCheckedBytes, sameFileVersion, } from "../services/files/checked-file.js";
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
-const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
 export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"];
@@ -21,6 +21,7 @@ export function createAttachmentStore(options) {
     const ttlMs = options.ttlMs ?? DEFAULT_ATTACHMENT_TTL_MS;
     const now = options.now ?? Date.now;
     const inspectedFiles = new WeakMap();
+    const managed = new Map();
     async function openAttachment(requested, allowOutside = false) {
         try {
             return await openCheckedFile(options.workspaceRoot, requested, MAX_PATH_ATTACHMENT_BYTES, allowOutside);
@@ -38,19 +39,32 @@ export function createAttachmentStore(options) {
             throw new AttachmentError("invalid_path", error.message);
         }
     }
-    function managedAttachment(name, mediaType, target, bytes, sessionId, source) {
-        return {
+    async function managedAttachment(name, mediaType, target, bytes, sessionId, source) {
+        const { handle, absolutePath, resolvedPath, info } = await openAttachment(target);
+        await handle.close();
+        if (Number(info.size) !== bytes)
+            throw new CheckedFileError("file_changed");
+        const attachment = {
             id: randomUUID(),
             name,
-            path: target,
+            path: absolutePath,
             mediaType,
             bytes,
             kind: attachmentKindOf(name, mediaType),
             source,
             sessionId,
             createdAt: new Date().toISOString(),
+            modifiedAtMs: Number(info.mtimeMs),
             ownership: "managed",
         };
+        inspectedFiles.set(attachment, info);
+        managed.set(resolvedPath, attachment);
+        if (managed.size > 4096) {
+            const oldest = managed.keys().next().value;
+            if (oldest !== undefined)
+                managed.delete(oldest);
+        }
+        return attachment;
     }
     async function writeManagedStream(request, sessionId, maxBytes, source) {
         const name = safeName(request.name);
@@ -123,8 +137,21 @@ export function createAttachmentStore(options) {
             }
         },
         async fromPath(requestedPath, sessionId) {
-            const { handle, absolutePath, info } = await openAttachment(requestedPath);
+            const { handle, absolutePath, resolvedPath, workspaceRoot, info } = await openAttachment(requestedPath);
             await handle.close();
+            const managedRoot = path.join(workspaceRoot, ...ATTACHMENT_STORAGE_DIRECTORY);
+            const insideStorage = isWithin(managedRoot, resolvedPath);
+            if (insideStorage &&
+                !isWithin(path.join(managedRoot, safeSession(sessionId)), resolvedPath)) {
+                throw new AttachmentError("invalid_path", "attachment belongs to a different session");
+            }
+            const existing = managed.get(resolvedPath);
+            if (existing?.sessionId === sessionId) {
+                const inspected = inspectedFiles.get(existing);
+                if (inspected !== undefined && sameFileVersion(inspected, info))
+                    return existing;
+                throw new CheckedFileError("file_changed");
+            }
             const name = path.basename(absolutePath);
             const mediaType = mediaTypeOf(name);
             const attachment = {
@@ -137,7 +164,8 @@ export function createAttachmentStore(options) {
                 source: "user",
                 sessionId,
                 createdAt: new Date().toISOString(),
-                ownership: "original",
+                modifiedAtMs: Number(info.mtimeMs),
+                ownership: insideStorage ? "managed" : "original",
             };
             inspectedFiles.set(attachment, info);
             return attachment;

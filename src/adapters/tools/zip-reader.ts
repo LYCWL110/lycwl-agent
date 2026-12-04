@@ -38,6 +38,7 @@ export class ZipError extends Error {
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY = 0x02014b50;
 const LOCAL_HEADER = 0x04034b50;
+const MAX_EXPANDED_BYTES = 64 * 1024 * 1024;
 
 export function openZip(bytes: Buffer): ZipArchive {
   const eocd = findEndOfCentralDirectory(bytes);
@@ -83,7 +84,9 @@ export function openZip(bytes: Buffer): ZipArchive {
     position = nameEnd + extraLength + commentLength;
   }
 
-  function read(entry: ZipEntry, maxBytes: number): Buffer {
+  let remainingBytes = MAX_EXPANDED_BYTES;
+  function read(entry: ZipEntry, perEntryLimit: number): Buffer {
+    const maxBytes = Math.min(perEntryLimit, remainingBytes);
     if ((entry.flags & 0x1) !== 0)
       throw new ZipError("encrypted_archive", "encrypted ZIP entries are not supported");
     if (entry.uncompressedSize > maxBytes)
@@ -99,13 +102,19 @@ export function openZip(bytes: Buffer): ZipArchive {
     if (entry.method === 0) {
       if (compressed.length > maxBytes)
         throw new ZipError("archive_entry_too_large", "ZIP entry exceeds the read limit");
+      remainingBytes -= compressed.length;
       return compressed;
     }
     if (entry.method !== 8)
       throw new ZipError("archive_entry_unreadable", "ZIP compression method is not supported");
     try {
-      return inflateRawSync(compressed, { maxOutputLength: maxBytes });
-    } catch {
+      const decoded = inflateRawSync(compressed, { maxOutputLength: Math.max(1, maxBytes) });
+      if (decoded.length > maxBytes)
+        throw new ZipError("archive_entry_too_large", "ZIP entries exceed the read limit");
+      remainingBytes -= decoded.length;
+      return decoded;
+    } catch (error) {
+      if (error instanceof ZipError) throw error;
       throw new ZipError("archive_entry_unreadable", "ZIP entry could not be inflated");
     }
   }

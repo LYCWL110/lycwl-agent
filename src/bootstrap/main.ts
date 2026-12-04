@@ -7,8 +7,10 @@ import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-l
 import { createConfigStore } from "../adapters/windows/config-store.ts";
 import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
-import { supportsNativeInput } from "../domain/attachment/capabilities.ts";
-import { resolveAttachmentDelivery } from "../domain/attachment/delivery.ts";
+import {
+  getAttachmentDeliveryPolicy,
+  resolveAttachmentDelivery,
+} from "../domain/attachment/delivery.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readMcpServerEntries } from "../domain/config/mcp-edit.ts";
 import type { CatalogModel } from "../domain/config/model-catalog.ts";
@@ -20,6 +22,7 @@ import {
   attachmentsFromEvents,
   checkAttachmentAvailability,
 } from "../services/attachments/attachment-availability.ts";
+import { prepareAttachmentMedia } from "../services/attachments/prepare-media.ts";
 import { createTuiController } from "../tui/controller.ts";
 import { startTui } from "../tui/main.ts";
 import { attachmentLimitsFromEnvironment } from "./attachment-limits.ts";
@@ -131,12 +134,13 @@ if (args.includes("--setup")) {
   process.exit(0);
 }
 
-const capabilityCatalog = mergeCapabilityCatalogs(
-  await loadModelsDevCatalog({
+const [modelCatalog, capabilityOverrides] = await Promise.all([
+  loadModelsDevCatalog({
     cacheFile: path.join(dataDirectory, "models-dev.json"),
   }),
-  await loadCapabilityOverrides(directories.config),
-);
+  loadCapabilityOverrides(directories.config),
+]);
+const capabilityCatalog = mergeCapabilityCatalogs(modelCatalog, capabilityOverrides.models);
 const attachmentLimits = attachmentLimitsFromEnvironment(process.env);
 // Expired managed copies are removed at launch even if this Session never uploads
 // another file; deletion errors must not prevent the UI from starting.
@@ -271,6 +275,8 @@ async function startSession(): Promise<void> {
     dataDirectory: directories.config,
     stateDirectory: dataDirectory,
     settings: current,
+    capabilityCatalog,
+    attachmentProviderPolicies: capabilityOverrides.providers,
     hasSettings: loadedNow.ok,
     enableWrites: permissionMode === "full",
     enableSkills: args.includes("--skills"),
@@ -296,10 +302,20 @@ async function startSession(): Promise<void> {
     process.exit(1);
   }
   const attachmentWarnings = attachmentAvailabilityWarnings(
-    await checkAttachmentAvailability(attachmentsFromEvents(chosen.historyEvents)),
+    await checkAttachmentAvailability(process.cwd(), attachmentsFromEvents(chosen.historyEvents)),
   );
   if (attachmentWarnings.length > 0) process.stderr.write(`${attachmentWarnings.join("\n")}\n\n`);
   process.stderr.write(`${describeSelection(chosen).join("\n")}\n\n`);
+  const deliveryPolicy = getAttachmentDeliveryPolicy(
+    chosen.config,
+    capabilityCatalog,
+    attachmentLimits.nativePdfMaxBytes,
+    capabilityOverrides.providers,
+  );
+  const attachmentStore = createAttachmentStore({
+    workspaceRoot: process.cwd(),
+    ...attachmentLimits,
+  });
   startTui(
     createTuiController({
       ...(chosen.kind === "real" ? { memory: chosen.memory } : {}),
@@ -469,12 +485,8 @@ async function startSession(): Promise<void> {
         const result = await clipboardReader.readImage();
         if (result.kind !== "image") return result;
         try {
-          const store = createAttachmentStore({
-            workspaceRoot: process.cwd(),
-            ...attachmentLimits,
-          });
           const extension = result.image.mediaType.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
-          const attachment = await store.upload(
+          const attachment = await attachmentStore.upload(
             {
               name: `clipboard-${crypto.randomUUID()}.${extension}`,
               mediaType: result.image.mediaType,
@@ -485,35 +497,19 @@ async function startSession(): Promise<void> {
           return {
             ...result,
             attachment,
-            delivery: resolveAttachmentDelivery({
-              attachment,
-              protocol: chosen.kind === "real" ? chosen.config.protocol : null,
-              model: chosen.kind === "real" ? chosen.config.model : null,
-              catalog: capabilityCatalog,
-              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
-            }),
+            delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
           };
         } catch {
-          return result;
+          return { kind: "unavailable" as const };
         }
       },
       onAttachPath: async (requested) => {
         try {
-          const store = createAttachmentStore({
-            workspaceRoot: process.cwd(),
-            ...attachmentLimits,
-          });
-          const attachment = await store.fromPath(requested, sessionId);
+          const attachment = await attachmentStore.fromPath(requested, sessionId);
           return {
             ok: true,
             attachment,
-            delivery: resolveAttachmentDelivery({
-              attachment,
-              protocol: chosen.kind === "real" ? chosen.config.protocol : null,
-              model: chosen.kind === "real" ? chosen.config.model : null,
-              catalog: capabilityCatalog,
-              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
-            }),
+            delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
           };
         } catch (error) {
           return {
@@ -522,44 +518,8 @@ async function startSession(): Promise<void> {
           };
         }
       },
-      imageInputSupported:
-        chosen.kind === "real" &&
-        supportsNativeInput(
-          chosen.config.protocol,
-          chosen.config.model,
-          "image",
-          capabilityCatalog,
-        ),
-      prepareDocuments: async (paths) => {
-        if (chosen.kind !== "real") return [];
-        const store = createAttachmentStore({
-          workspaceRoot: process.cwd(),
-          ...attachmentLimits,
-        });
-        const documents: import("../ports/model-provider.ts").ProviderDocument[] = [];
-        for (const requested of paths) {
-          try {
-            const attachment = await store.fromPath(requested, sessionId);
-            const delivery = resolveAttachmentDelivery({
-              attachment,
-              protocol: chosen.config.protocol,
-              model: chosen.config.model,
-              catalog: capabilityCatalog,
-              nativePdfMaxBytes: attachmentLimits.nativePdfMaxBytes,
-            });
-            if (delivery.mode !== "native" || attachment.kind !== "pdf") continue;
-            documents.push({
-              name: attachment.name,
-              mediaType: "application/pdf",
-              base64: (
-                await store.readBytes(attachment, attachmentLimits.nativePdfMaxBytes)
-              ).toString("base64"),
-            });
-          } catch {
-            // The path block remains; read_pdf can handle it on demand.
-          }
-        }
-        return documents;
+      prepareAttachments: (attachments) => {
+        return prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes);
       },
       modeLabel: permissionMode,
       onConfigRequest: openConfig,
@@ -592,6 +552,7 @@ async function startWebSession(): Promise<void> {
     configDirectory: directories.config,
     dataDirectory,
     capabilityCatalog,
+    attachmentProviderPolicies: capabilityOverrides.providers,
     permissionMode,
     enableSkills: args.includes("--skills"),
     sessionId,

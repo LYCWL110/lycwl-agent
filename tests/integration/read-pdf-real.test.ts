@@ -20,6 +20,23 @@ async function hasTool(command: string): Promise<boolean> {
 }
 
 describe("read_pdf with a real PDF", () => {
+  it("renders one page as a PNG for a vision-capable model", async (context) => {
+    if (!(await hasTool("pdftoppm"))) {
+      context.skip("pdftoppm is not installed");
+      return;
+    }
+    const tool = createReadPdfTool({ workspaceRoot: repository, imageInputSupported: true });
+    const result = await tool.execute({
+      toolCallId: "pdf-render",
+      toolName: "read_pdf",
+      arguments: { path: fixture, renderPage: 1 },
+    });
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.image?.mediaType, "image/png");
+    const bytes = Buffer.from(result.image?.base64 ?? "", "base64");
+    assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(Math.max(bytes.readUInt32BE(16), bytes.readUInt32BE(20)), 1600);
+  });
   it("returns the page count and extracted text", async (context) => {
     if (!(await hasTool("pdftotext")) || !(await hasTool("pdfinfo"))) {
       context.skip("pdftotext/pdfinfo are not installed");

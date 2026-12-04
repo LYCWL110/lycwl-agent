@@ -32,6 +32,10 @@ type Font = Readonly<{
 }>;
 
 const OBJECT_HEADER = /(?:^|[\r\n])[^\S\r\n]*(\d+)[^\S\r\n]+(\d+)[^\S\r\n]+obj\b/g;
+const MAX_STREAM_BYTES = 8 * 1024 * 1024;
+const MAX_DECODED_BYTES = 32 * 1024 * 1024;
+const MAX_CMAP_ENTRIES = 65_536;
+type DecodeStream = (object: PdfObject) => Buffer | null;
 
 export function isEncryptedPdf(source: string): boolean {
   return /\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</u.test(source);
@@ -45,11 +49,28 @@ export function extractPdfText(bytes: Buffer): JsPdfText | null {
 
   const objects = parseObjects(source, bytes);
   if (objects.size === 0) return null;
-  expandObjectStreams(objects);
+  let remainingBytes = MAX_DECODED_BYTES;
+  const streams = new Map<PdfObject, Buffer | null>();
+  const decode: DecodeStream = (object) => {
+    const cached = streams.get(object);
+    if (cached !== undefined) return cached;
+    const result = decodeStream(object, Math.min(MAX_STREAM_BYTES, remainingBytes));
+    if (result !== null) remainingBytes -= result.length;
+    streams.set(object, result);
+    return result;
+  };
+  expandObjectStreams(objects, decode);
 
   const pages = collectPageTree(source, objects);
   if (pages.length === 0) return null;
-  const pageTexts = pages.map((page) => extractPageText(page, objects));
+  const fonts = new Map<PdfObject, Font>();
+  let remainingText = MAX_DECODED_BYTES;
+  const pageTexts = pages.map((page) => {
+    const text = extractPageText(page, objects, decode, fonts);
+    remainingText -= text.length;
+    if (remainingText < 0) throw new PdfParseLimitError();
+    return text;
+  });
   return { pageCount: pages.length, pages: pageTexts };
 }
 
@@ -92,17 +113,23 @@ function parseObjects(source: string, bytes: Buffer): Map<number, PdfObject> {
 }
 
 /** Object streams hold compressed objects that the regex pass cannot see. */
-function expandObjectStreams(objects: Map<number, PdfObject>): void {
+function expandObjectStreams(objects: Map<number, PdfObject>, decode: DecodeStream): void {
   for (const object of [...objects.values()]) {
     if (!/\/Type\s*\/ObjStm\b/u.test(object.dict) || object.stream === null) continue;
-    const data = decodeStream(object)?.toString("latin1");
-    if (data === undefined || data === null) continue;
+    const data = decode(object)?.toString("latin1");
+    if (data === undefined) continue;
     const count = Number(/\/N\s+(\d+)/u.exec(object.dict)?.[1]);
     const first = Number(/\/First\s+(\d+)/u.exec(object.dict)?.[1]);
-    if (!Number.isSafeInteger(count) || !Number.isSafeInteger(first) || count <= 0 || first <= 0)
+    if (
+      !Number.isSafeInteger(count) ||
+      !Number.isSafeInteger(first) ||
+      count <= 0 ||
+      first <= 0 ||
+      first > data.length
+    )
       continue;
     const header = data.slice(0, first).trim().split(/\s+/u).map(Number);
-    for (let index = 0; index < count; index += 1) {
+    for (let index = 0; index < Math.min(count, Math.floor(header.length / 2)); index += 1) {
       const number = header[index * 2];
       const offset = header[index * 2 + 1];
       if (number === undefined || offset === undefined) continue;
@@ -116,9 +143,10 @@ function expandObjectStreams(objects: Map<number, PdfObject>): void {
   }
 }
 
-function decodeStream(object: PdfObject): Buffer | null {
+function decodeStream(object: PdfObject, maxBytes: number): Buffer | null {
   let data = object.stream;
   if (data === null) return null;
+  if (maxBytes <= 0 || data.length > MAX_STREAM_BYTES) throw new PdfParseLimitError();
   if (/\/ASCIIHexDecode\b/u.test(object.dict)) {
     const text = data.toString("latin1").replace(/\s+/gu, "").replace(/>$/u, "");
     if (!/^[0-9A-Fa-f]*$/u.test(text)) return null;
@@ -126,13 +154,18 @@ function decodeStream(object: PdfObject): Buffer | null {
   }
   if (/\/FlateDecode\b/u.test(object.dict)) {
     try {
-      data = inflateSync(data);
-    } catch {
+      data = inflateSync(data, { maxOutputLength: maxBytes });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE")
+        throw new PdfParseLimitError();
       return null;
     }
   }
+  if (data.length > maxBytes) throw new PdfParseLimitError();
   return data;
 }
+
+export class PdfParseLimitError extends Error {}
 
 function collectPageTree(source: string, objects: ReadonlyMap<number, PdfObject>): readonly Page[] {
   const catalog = [...objects.values()].find((object) => /\/Type\s*\/Catalog\b/u.test(object.dict));
@@ -218,12 +251,20 @@ function readBalancedDictionary(text: string, start: number): string | null {
   return null;
 }
 
-function extractPageText(page: Page, objects: ReadonlyMap<number, PdfObject>): string {
-  const fonts = readFonts(page, objects);
-  const streams = readContentStreams(page.dict, objects);
+function extractPageText(
+  page: Page,
+  objects: ReadonlyMap<number, PdfObject>,
+  decode: DecodeStream,
+  fontCache: Map<PdfObject, Font>,
+): string {
+  const fonts = readFonts(page, objects, decode, fontCache);
+  const streams = readContentStreams(page.dict, objects, decode);
   const parts: string[] = [];
+  let chars = 0;
   for (const stream of streams) {
     const text = decodeContent(stream, fonts);
+    chars += text.length;
+    if (chars > MAX_STREAM_BYTES) throw new PdfParseLimitError();
     if (text.length > 0) parts.push(text);
   }
   return parts
@@ -236,6 +277,7 @@ function extractPageText(page: Page, objects: ReadonlyMap<number, PdfObject>): s
 function readContentStreams(
   dict: string,
   objects: ReadonlyMap<number, PdfObject>,
+  decode: DecodeStream,
 ): readonly Buffer[] {
   const references: number[] = [];
   const array = /\/Contents\s*\[([^\]]*)\]/u.exec(dict);
@@ -250,13 +292,18 @@ function readContentStreams(
   for (const reference of references) {
     const object = objects.get(reference);
     if (object === undefined) continue;
-    const decoded = decodeStream(object);
+    const decoded = decode(object);
     if (decoded !== null) streams.push(decoded);
   }
   return streams;
 }
 
-function readFonts(page: Page, objects: ReadonlyMap<number, PdfObject>): ReadonlyMap<string, Font> {
+function readFonts(
+  page: Page,
+  objects: ReadonlyMap<number, PdfObject>,
+  decode: DecodeStream,
+  fontCache: Map<PdfObject, Font>,
+): ReadonlyMap<string, Font> {
   const fonts = new Map<string, Font>();
   const resources = page.resources;
   if (resources === null) return fonts;
@@ -279,16 +326,25 @@ function readFonts(page: Page, objects: ReadonlyMap<number, PdfObject>): Readonl
     const name = match[1];
     const object = objects.get(Number(match[2]));
     if (name === undefined || object === undefined) continue;
-    fonts.set(name, readFont(object, objects));
+    let font = fontCache.get(object);
+    if (font === undefined) {
+      font = readFont(object, objects, decode);
+      fontCache.set(object, font);
+    }
+    fonts.set(name, font);
   }
   return fonts;
 }
 
-function readFont(object: PdfObject, objects: ReadonlyMap<number, PdfObject>): Font {
+function readFont(
+  object: PdfObject,
+  objects: ReadonlyMap<number, PdfObject>,
+  decode: DecodeStream,
+): Font {
   const bytesPerCode: 1 | 2 = /\/Subtype\s*\/Type0\b/u.test(object.dict) ? 2 : 1;
   const reference = /\/ToUnicode\s+(\d+)\s+\d+\s+R/u.exec(object.dict);
   const cmap = reference === null ? undefined : objects.get(Number(reference[1]));
-  const decoded = cmap === undefined ? null : decodeStream(cmap);
+  const decoded = cmap === undefined ? null : decode(cmap);
   return {
     bytesPerCode,
     toUnicode: decoded === null ? null : parseToUnicode(decoded.toString("latin1")),
@@ -297,11 +353,16 @@ function readFont(object: PdfObject, objects: ReadonlyMap<number, PdfObject>): F
 
 function parseToUnicode(text: string): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
+  let remainingEntries = MAX_CMAP_ENTRIES;
+  function set(source: string, target: string): void {
+    if (--remainingEntries < 0) throw new PdfParseLimitError();
+    map.set(source, target);
+  }
   for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/gu)) {
     for (const pair of (block[1] ?? "").matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>/gu)) {
       const source = normalizeHex(pair[1] ?? "");
       const target = hexToUnicode(pair[2] ?? "");
-      if (source.length > 0) map.set(source, target);
+      if (source.length > 0) set(source, target);
     }
   }
   for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/gu)) {
@@ -314,11 +375,12 @@ function parseToUnicode(text: string): ReadonlyMap<string, string> {
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) continue;
       const width = (range[1] ?? "").length;
       if (range[3] !== undefined) {
+        if (end - start >= remainingEntries) throw new PdfParseLimitError();
         const base = hexToCodePoints(range[3]);
         for (let code = start; code <= end; code += 1) {
           const offset = code - start;
           const mapped = base.map((point) => point + offset);
-          map.set(code.toString(16).toUpperCase().padStart(width, "0"), fromCodePoints(mapped));
+          set(code.toString(16).toUpperCase().padStart(width, "0"), fromCodePoints(mapped));
         }
       } else {
         for (const [index, item] of [
@@ -326,10 +388,7 @@ function parseToUnicode(text: string): ReadonlyMap<string, string> {
         ].entries()) {
           const code = start + index;
           if (code > end) break;
-          map.set(
-            code.toString(16).toUpperCase().padStart(width, "0"),
-            hexToUnicode(item[1] ?? ""),
-          );
+          set(code.toString(16).toUpperCase().padStart(width, "0"), hexToUnicode(item[1] ?? ""));
         }
       }
     }

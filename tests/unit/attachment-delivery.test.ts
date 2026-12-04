@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import type { Attachment } from "../../src/domain/attachment/attachment.ts";
 import type { CapabilityCatalog, InputModality } from "../../src/domain/attachment/capabilities.ts";
 import { resolveAttachmentDelivery } from "../../src/domain/attachment/delivery.ts";
+import { NATIVE_IMAGE_MAX_BYTES } from "../../src/domain/attachment/limits.ts";
+import { prepareAttachmentMedia } from "../../src/services/attachments/prepare-media.ts";
 
 function attachment(overrides: Partial<Attachment> = {}): Attachment {
   return {
@@ -23,6 +25,37 @@ const catalog: CapabilityCatalog = new Map([
 ]);
 
 describe("attachment delivery", () => {
+  it("reads only supported media within limits and returns no inline bytes for an unreadable file", async () => {
+    const png = attachment({ kind: "image", mediaType: "image/png", path: "/workspace/a.png" });
+    const pdf = attachment({ kind: "pdf", mediaType: "application/pdf", name: "report.pdf" });
+    const unreadable = { ...png, path: "/workspace/changed.png" };
+    const reads: string[] = [];
+    const media = await prepareAttachmentMedia(
+      [
+        png,
+        pdf,
+        { ...png, bytes: NATIVE_IMAGE_MAX_BYTES + 1 },
+        { ...png, mediaType: "image/svg+xml" },
+        unreadable,
+      ],
+      {
+        protocol: "anthropic_messages",
+        model: "vision-pdf",
+        catalog: new Map([["vision-pdf", new Set(["image", "pdf"] as const)]]),
+        nativePdfMaxBytes: 1024,
+      },
+      async (file) => {
+        reads.push(file.path);
+        if (file === unreadable) throw new Error("file changed");
+        return Buffer.from("media");
+      },
+    );
+    assert.deepEqual(reads, [png.path, pdf.path, unreadable.path]);
+    assert.deepEqual(media, {
+      images: [{ mediaType: "image/png", base64: "bWVkaWE=" }],
+      documents: [{ name: "report.pdf", mediaType: "application/pdf", base64: "bWVkaWE=" }],
+    });
+  });
   it("sends an image natively when the exact model declares it", () => {
     const delivery = resolveAttachmentDelivery({
       attachment: attachment({ kind: "image", mediaType: "image/png" }),

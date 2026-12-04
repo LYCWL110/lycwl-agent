@@ -71,7 +71,7 @@ export async function openCheckedFile(workspaceRoot, requestedPath, maxBytes, al
                 (process.platform === "linux" &&
                     (await realpath(`/proc/self/fd/${handle.fd}`)) !== resolvedPath))
                 throw new CheckedFileError("file_changed");
-            return { handle, absolutePath, info: opened };
+            return { handle, absolutePath, resolvedPath, workspaceRoot: root, info: opened };
         }
         catch (error) {
             await handle.close();

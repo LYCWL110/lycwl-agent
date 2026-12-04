@@ -8,6 +8,13 @@
  */
 export type AttachmentKind = "image" | "pdf" | "text" | "binary";
 
+export const NATIVE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+export type NativeImageType = (typeof NATIVE_IMAGE_TYPES)[number];
+
+export function isNativeImageType(mediaType: string): mediaType is NativeImageType {
+  return NATIVE_IMAGE_TYPES.some((type) => type === mediaType);
+}
+
 export type AttachmentSource = "user" | "upload";
 export type AttachmentOwnership = "original" | "managed";
 
@@ -21,6 +28,7 @@ export type Attachment = Readonly<{
   source?: AttachmentSource;
   sessionId?: string;
   createdAt?: string;
+  modifiedAtMs?: number;
   ownership?: AttachmentOwnership;
 }>;
 

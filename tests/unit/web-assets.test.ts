@@ -27,7 +27,8 @@ it("removes only the selected Web attachment from the outgoing body, even with i
     `
     ${functions}
     const state = { snapshot: null, attachments: [] };
-    const API = { message: "/api/message" };
+    const API = { message: "/api/message", attachments: "/api/attachments" };
+    const IMAGE_TYPES = new Set(["image/png"]), MAX_FILE_BYTES = 16;
     let attachKey = "", pendingScroll = false;
     const renderComposer = () => {}, deliveryTitle = () => "", autoGrowComposer = () => {};
     const el = () => ({ children: [], append(item) { this.children.push(item); },
@@ -37,7 +38,7 @@ it("removes only the selected Web attachment from the outgoing body, even with i
     async function sendDraft(removeAll) {
       state.attachments = ["1", "2"].map(id => ({
         id, name: "same.png", path: "/workspace/" + id + ".png",
-        image: { mediaType: "image/png", base64: id, dataUrl: "" },
+        mediaType: "image/png", bytes: 1,
       }));
       renderAttachChips();
       const removeFirst = () => dom.attachChips.children[0].children[1].click({ stopPropagation() {} });
@@ -51,11 +52,7 @@ it("removes only the selected Web attachment from the outgoing body, even with i
     context,
   );
   assert.deepEqual(submissions, [
-    {
-      text: "continue",
-      images: [{ mediaType: "image/png", base64: "2" }],
-      attachments: [{ path: "/workspace/2.png" }],
-    },
+    { text: "continue", attachments: [{ path: "/workspace/2.png" }] },
     { text: "continue" },
   ]);
 });

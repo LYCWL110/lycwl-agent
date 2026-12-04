@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -32,9 +32,13 @@ describe("attachment availability", () => {
       const changed = path.join(root, "changed.txt");
       await writeFile(present, "ok", "utf8");
       await writeFile(changed, "changed content", "utf8");
-      const result = await checkAttachmentAvailability([
+      const sameSize = path.join(root, "same-size.txt");
+      await writeFile(sameSize, "new", "utf8");
+      const sameSizeBefore = (await stat(sameSize, { bigint: true })).mtimeMs - 1000n;
+      const result = await checkAttachmentAvailability(root, [
         attachment(present, 2),
         attachment(changed, 2),
+        { ...attachment(sameSize, 3), modifiedAtMs: Number(sameSizeBefore) },
         attachment(path.join(root, "missing.txt"), 2),
       ]);
       assert.deepEqual(
@@ -43,7 +47,7 @@ describe("attachment availability", () => {
       );
       assert.deepEqual(
         result.changed.map((entry) => entry.name),
-        ["changed.txt"],
+        ["changed.txt", "same-size.txt"],
       );
       assert.deepEqual(
         result.missing.map((entry) => entry.name),

@@ -97,13 +97,13 @@ function inputModalitiesOf(model) {
         const normalized = raw.toLowerCase();
         if (normalized === "text")
             values.add("text");
-        else if (normalized.startsWith("image/"))
+        else if (normalized === "image" || normalized.startsWith("image/"))
             values.add("image");
-        else if (normalized === "application/pdf")
+        else if (normalized === "pdf" || normalized === "application/pdf")
             values.add("pdf");
-        else if (normalized.startsWith("audio/"))
+        else if (normalized === "audio" || normalized.startsWith("audio/"))
             values.add("audio");
-        else if (normalized.startsWith("video/"))
+        else if (normalized === "video" || normalized.startsWith("video/"))
             values.add("video");
     }
     return values;

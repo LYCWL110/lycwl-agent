@@ -9,6 +9,10 @@ import {
   type PdfCommandResult,
   READ_PDF_DEFINITION,
 } from "../../src/adapters/tools/pdf-tool.ts";
+import {
+  emptyOwnedKeyRegistry,
+  registerOwnedKey,
+} from "../../src/domain/security/owned-key-guard.ts";
 
 function fakeRun(
   responses: Readonly<Record<string, PdfCommandResult>>,
@@ -31,6 +35,41 @@ async function withWorkspace(run: (root: string) => Promise<void>): Promise<void
 }
 
 describe("read_pdf tool", () => {
+  it("declines page rendering when the selected model does not declare image input", async () => {
+    const tool = createReadPdfTool({ workspaceRoot: "/tmp", run: fakeRun({}) });
+    const result = await tool.execute({
+      toolCallId: "pdf-render-unsupported",
+      toolName: "read_pdf",
+      arguments: { path: "doc.pdf", renderPage: 1 },
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.safeCode, "image_input_unavailable");
+  });
+
+  it("blocks a registered key in extracted PDF page text before rendering it", async () => {
+    await withWorkspace(async (root) => {
+      const key = "synthetic-fixture-key-not-a-live-credential";
+      const registered = registerOwnedKey(emptyOwnedKeyRegistry(), {
+        keyId: "fixture",
+        value: key,
+      });
+      assert.ok(registered.ok);
+      const tool = createReadPdfTool({
+        workspaceRoot: root,
+        imageInputSupported: true,
+        ownedKeys: registered.registry,
+        run: fakeRun({ pdftotext: { code: 0, stdout: key, stderr: "" } }),
+      });
+      const result = await tool.execute({
+        toolCallId: "pdf-render-blocked",
+        toolName: "read_pdf",
+        arguments: { path: "doc.pdf", renderPage: 1 },
+      });
+      assert.equal(result.status, "failed");
+      assert.equal(result.deliveryBlocked, "owned_key_detected");
+      assert.equal(result.text, null);
+    });
+  });
   it("exposes only the read_pdf definition", () => {
     const tool = createReadPdfTool({ workspaceRoot: "/tmp", run: fakeRun({}) });
     assert.deepEqual(tool.getDefinition("read_pdf"), READ_PDF_DEFINITION);

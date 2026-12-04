@@ -78,7 +78,14 @@ export function createWorkspaceTools(options) {
             return read.bytes;
         },
     });
-    const readPdf = createReadPdfTool({ workspaceRoot });
+    const readPdf = createReadPdfTool({
+        workspaceRoot,
+        imageInputSupported: options.imageInputSupported === true,
+        ...(options.ownedKeys === undefined ? {} : { ownedKeys: options.ownedKeys }),
+        ...(options.refreshOwnedKeys === undefined
+            ? {}
+            : { refreshOwnedKeys: options.refreshOwnedKeys }),
+    });
     const readDocument = createReadDocumentTool({ workspaceRoot });
     const scope = createSearchScope(workspaceRoot, reader, fsAdapter);
     const search = createSearchTools({

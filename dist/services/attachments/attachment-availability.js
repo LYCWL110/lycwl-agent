@@ -1,4 +1,5 @@
-import { lstat } from "node:fs/promises";
+import { MAX_PATH_ATTACHMENT_BYTES } from "../../domain/attachment/limits.js";
+import { CheckedFileError, openCheckedFile } from "../files/checked-file.js";
 export function attachmentsFromEvents(events) {
     const attachments = [];
     const seen = new Set();
@@ -15,28 +16,28 @@ export function attachmentsFromEvents(events) {
     return attachments;
 }
 /** Re-check attachment paths without reading their contents. */
-export async function checkAttachmentAvailability(attachments) {
+export async function checkAttachmentAvailability(workspaceRoot, attachments) {
     const available = [];
     const missing = [];
     const changed = [];
     const unsafe = [];
     for (const attachment of attachments) {
         try {
-            const info = await lstat(attachment.path);
-            if (info.isSymbolicLink() || !info.isFile()) {
-                unsafe.push(attachment);
-                continue;
-            }
-            if (attachment.bytes > 0 && info.size !== attachment.bytes) {
+            const { handle, info } = await openCheckedFile(workspaceRoot, attachment.path, MAX_PATH_ATTACHMENT_BYTES);
+            await handle.close();
+            if ((attachment.bytes > 0 && Number(info.size) !== attachment.bytes) ||
+                (attachment.modifiedAtMs !== undefined && Number(info.mtimeMs) !== attachment.modifiedAtMs)) {
                 changed.push(attachment);
                 continue;
             }
             available.push(attachment);
         }
         catch (error) {
-            const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
-            if (code === "ENOENT")
+            const code = error instanceof CheckedFileError ? error.code : null;
+            if (code === "not_found")
                 missing.push(attachment);
+            else if (code === "file_changed" || code === "file_too_large")
+                changed.push(attachment);
             else
                 unsafe.push(attachment);
         }

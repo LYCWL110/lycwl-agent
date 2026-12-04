@@ -310,6 +310,7 @@ const payloadChecks = {
             source: oneOf("user", "upload"),
             sessionId: id,
             createdAt: text,
+            modifiedAtMs: integer,
             ownership: oneOf("original", "managed"),
         })),
     }),

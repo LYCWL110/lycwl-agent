@@ -70,7 +70,8 @@ export const TOOL_CATALOG = Object.freeze([
         name: "read_pdf",
         description: "Extract text from a PDF inside the workspace. Returns page count, the selected page range, " +
             "and bounded text; set info=true to inspect only metadata. Scanned PDFs without a text layer " +
-            "return pdf_no_text unless ocr=true is set, which renders and OCRs at most 8 pages.",
+            "return pdf_no_text unless ocr=true is set, which renders and OCRs at most 8 pages. " +
+            "Set renderPage to show one page as an image when the current model supports image input.",
         inputSchema: {
             type: "object",
             properties: {
@@ -89,6 +90,11 @@ export const TOOL_CATALOG = Object.freeze([
                 ocr: {
                     type: "boolean",
                     description: "Render and OCR pages when pdftotext finds no text. Requires pdftoppm and tesseract.",
+                },
+                renderPage: {
+                    type: "integer",
+                    minimum: 1,
+                    description: "Render one page via pdftoppm. Use instead of pages, info, or ocr.",
                 },
             },
             required: ["path"],

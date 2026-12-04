@@ -2,6 +2,7 @@ import type { ToolEvidence } from "../domain/evidence/tool-evidence.ts";
 import type { ToolExecutionSemantics } from "../domain/tool-invocation/execution-semantics.ts";
 import type { ResultCompleteness } from "../domain/tool-invocation/result-completeness.ts";
 import type { BackgroundObserver } from "./background-task.ts";
+import type { ProviderImage } from "./model-provider.ts";
 
 export type ToolSideEffectClass =
   | "read_only"
@@ -69,7 +70,7 @@ export type ToolExecutionResult = Readonly<{
   }>[];
 }> &
   (
-    | Readonly<{ status: "succeeded"; text: string | null }>
+    | Readonly<{ status: "succeeded"; text: string | null; image?: ProviderImage }>
     | Readonly<{ status: "failed"; safeCode: string; text: string | null }>
     | Readonly<{
         status: "outcome_unknown";

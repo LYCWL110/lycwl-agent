@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { CapabilityCatalog, InputModality } from "../domain/attachment/capabilities.ts";
+import {
+  type AttachmentProviderPolicies,
+  attachmentProviderKey,
+  type CapabilityCatalog,
+  type InputModality,
+} from "../domain/attachment/capabilities.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 
 export const CAPABILITY_OVERRIDES_FILE = "capabilities.jsonc";
@@ -14,22 +19,37 @@ const MODALITIES: ReadonlySet<string> = new Set(["text", "image", "pdf", "audio"
  *
  * { "models": { "model-id": ["text", "image", "pdf"] } }
  */
-export async function loadCapabilityOverrides(configDirectory: string): Promise<CapabilityCatalog> {
+export async function loadCapabilityOverrides(configDirectory: string): Promise<{
+  models: CapabilityCatalog;
+  providers: AttachmentProviderPolicies;
+}> {
+  const providers = new Map<string, { models: CapabilityCatalog; nativePdfMaxBytes?: number }>();
   let text: string;
   try {
     text = await readFile(path.join(configDirectory, CAPABILITY_OVERRIDES_FILE), "utf8");
   } catch {
-    return new Map();
+    return { models: new Map(), providers };
   }
   const parsed = parseJsonc(text);
-  if (!parsed.ok) return new Map();
-  const value = toPlainValue(parsed.value);
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return new Map();
-  const models = (value as Record<string, unknown>)["models"];
-  if (typeof models !== "object" || models === null || Array.isArray(models)) return new Map();
+  const value = parsed.ok ? asRecord(toPlainValue(parsed.value)) : null;
+  for (const [baseUrl, raw] of Object.entries(asRecord(value?.["providers"]) ?? {})) {
+    const key = attachmentProviderKey(baseUrl);
+    const provider = asRecord(raw);
+    if (key === null || provider === null) continue;
+    const max = provider["nativePdfMaxBytes"];
+    providers.set(key, {
+      models: readModelOverrides(provider["models"]),
+      ...(typeof max === "number" && Number.isSafeInteger(max) && max > 0
+        ? { nativePdfMaxBytes: max }
+        : {}),
+    });
+  }
+  return { models: readModelOverrides(value?.["models"]), providers };
+}
 
+function readModelOverrides(value: unknown): CapabilityCatalog {
   const catalog = new Map<string, ReadonlySet<InputModality>>();
-  for (const [model, raw] of Object.entries(models as Record<string, unknown>)) {
+  for (const [model, raw] of Object.entries(asRecord(value) ?? {})) {
     if (!Array.isArray(raw)) continue;
     const modalities = new Set<InputModality>();
     for (const entry of raw) {
@@ -39,6 +59,12 @@ export async function loadCapabilityOverrides(configDirectory: string): Promise<
     catalog.set(model, modalities);
   }
   return catalog;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 export function mergeCapabilityCatalogs(

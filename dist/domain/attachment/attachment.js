@@ -1,3 +1,7 @@
+export const NATIVE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+export function isNativeImageType(mediaType) {
+    return NATIVE_IMAGE_TYPES.some((type) => type === mediaType);
+}
 const TEXT_EXTENSIONS = new Set([
     "c",
     "cc",

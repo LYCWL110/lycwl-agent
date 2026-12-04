@@ -55,18 +55,29 @@ be read page by page. The model must make a second tool call to see content, whi
 is the intended tradeoff.
 
 Native PDF input is capability-gated: the protocol must support PDF and the
-exact model id must declare `application/pdf` in its models.dev input modalities.
+exact model id must declare `pdf` or `application/pdf` in its input modalities.
 Such models receive a `document` or `input_file` block when the PDF is at most
 8 MiB; every other model gets the path and `read_pdf`. The limit is configurable
-with `LYCWL_NATIVE_PDF_MAX_BYTES`. A media-specific 4xx
-rejection is retried once without native attachments; authentication, rate
-limiting, redirects and transport failures never trigger that fallback. The models.dev catalogue
+with `LYCWL_NATIVE_PDF_MAX_BYTES`. The `providers` section of `capabilities.jsonc`
+keys overrides by the configured HTTPS base URL. Each entry can contain `models`
+and `nativePdfMaxBytes`. The effective PDF limit is the lower of the local and
+provider limits. A media-specific 4xx response before model output allows one
+retry with path references. A successful retry keeps those paths for the rest
+of the conversation. The models.dev catalogue
 is cached under the state directory so offline launches keep their capability
 knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support. A user-owned
 `capabilities.jsonc` can override the modalities for an exact model id. Both
 front ends show, per attachment, whether the next send will use native input or
-the path fallback and why.
+the path fallback and why. Both front ends read native images and PDFs through
+the same bounded media preparation service. Web message requests carry paths to
+already uploaded files.
+
+`read_pdf` accepts `renderPage` for a single page when the model declares image
+input. It uses `pdftoppm` on the checked PDF bytes and gives the model the most
+recent page images for the current Run. Session history keeps the text result.
+When credential guarding is active, rendering requires verifiable page text.
+Scanned pages can use the existing opt-in OCR path.
 
 Web uploads live inside the workspace so the ordinary read tools can access them;
 the raw request body is streamed to a temporary managed file, checked against the

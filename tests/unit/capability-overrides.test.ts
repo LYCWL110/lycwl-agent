@@ -9,6 +9,8 @@ import {
   loadCapabilityOverrides,
   mergeCapabilityCatalogs,
 } from "../../src/bootstrap/capability-overrides.ts";
+import { supportsNativeInput } from "../../src/domain/attachment/capabilities.ts";
+import { getAttachmentDeliveryPolicy } from "../../src/domain/attachment/delivery.ts";
 
 describe("capability overrides", () => {
   it("loads per-model modalities from the user config", async () => {
@@ -21,12 +23,36 @@ describe("capability overrides", () => {
             "model-a": ["text", "image", "pdf"],
             "model-b": ["text", "unknown"],
           },
+          providers: {
+            "https://gateway.example/v1/": {
+              models: { "model-a": ["text"] },
+              nativePdfMaxBytes: 1024,
+            },
+          },
         }),
         "utf8",
       );
-      const overrides = await loadCapabilityOverrides(root);
+      const { models: overrides, providers } = await loadCapabilityOverrides(root);
       assert.deepEqual([...(overrides.get("model-a") ?? [])].sort(), ["image", "pdf", "text"]);
       assert.deepEqual([...(overrides.get("model-b") ?? [])], ["text"]);
+      const policy = getAttachmentDeliveryPolicy(
+        { protocol: "anthropic_messages", model: "model-a", baseUrl: "https://gateway.example" },
+        overrides,
+        4096,
+        providers,
+      );
+      assert.equal(policy.nativePdfMaxBytes, 1024);
+      assert.equal(
+        supportsNativeInput(
+          "anthropic_messages",
+          "model-a",
+          "image",
+          overrides,
+          policy.providerModels,
+        ),
+        false,
+      );
+      assert.equal(supportsNativeInput("anthropic_messages", "model-a", "image", overrides), true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -43,7 +69,7 @@ describe("capability overrides", () => {
   it("returns an empty catalog when the file is absent", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-capabilities-"));
     try {
-      assert.equal((await loadCapabilityOverrides(root)).size, 0);
+      assert.equal((await loadCapabilityOverrides(root)).models.size, 0);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

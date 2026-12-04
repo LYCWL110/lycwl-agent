@@ -12,12 +12,13 @@
  * the JSON body is bounded because images travel base64 inline.
  */
 import { createServer } from "node:http";
-import { renderAttachmentBlock } from "../domain/attachment/attachment.js";
-import { supportsNativeInput } from "../domain/attachment/capabilities.js";
-import { resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
+import { isNativeImageType, renderAttachmentBlock } from "../domain/attachment/attachment.js";
+import { supportsNativeInput, } from "../domain/attachment/capabilities.js";
+import { getAttachmentDeliveryPolicy, resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.js";
 import { isContextWindow } from "../domain/config/model-context.js";
 import { REASONING_EFFORTS } from "../domain/config/provider-config.js";
+import { prepareAttachmentMedia } from "../services/attachments/prepare-media.js";
 import { WEB_IMAGE_MEDIA_TYPES, } from "./protocol.js";
 import { WebSessionError } from "./session-host.js";
 import { toWebState } from "./state.js";
@@ -164,10 +165,7 @@ export async function startWebServer(options) {
                 return undefined;
             return resolveAttachmentDelivery({
                 attachment,
-                protocol: configuration.protocol,
-                model: configuration.model,
-                catalog: options.capabilities ?? new Map(),
-                nativePdfMaxBytes: options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
+                ...getAttachmentDeliveryPolicy(configuration, options.capabilities ?? new Map(), options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES, options.attachmentProviderPolicies),
             });
         }
         catch {
@@ -340,8 +338,13 @@ export async function startWebServer(options) {
                 return;
             }
             const bytes = await options.attachments.readBytes(attachment, 16 * 1024 * 1024);
+            const mediaType = attachment.mediaType;
             response.writeHead(200, {
-                "Content-Type": attachment.mediaType,
+                "Content-Type": isNativeImageType(mediaType) || mediaType === "application/pdf"
+                    ? mediaType
+                    : attachment.kind === "text"
+                        ? "text/plain; charset=utf-8"
+                        : "application/octet-stream",
                 "Content-Length": String(bytes.byteLength),
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
@@ -582,6 +585,7 @@ export async function startWebServer(options) {
         request.resume();
     }
     async function handleMessage(request, response) {
+        const session = options.host.current();
         const body = await readJsonBody(request);
         if (!body.ok) {
             sendFailure(response, body.status, body.code, body.message);
@@ -591,6 +595,10 @@ export async function startWebServer(options) {
         const text = record?.["text"];
         if (record === null || typeof text !== "string") {
             sendFailure(response, 400, "bad_request", "text is required");
+            return;
+        }
+        if (record["sessionId"] !== undefined && record["sessionId"] !== session.sessionId) {
+            sendFailure(response, 409, "conflict", "the draft belongs to a different session");
             return;
         }
         const images = parseImages(record["images"]);
@@ -604,17 +612,9 @@ export async function startWebServer(options) {
             return;
         }
         const configuration = options.configuration === undefined ? null : await options.configuration.read();
-        if (options.capabilities !== undefined &&
-            configuration?.configured === true &&
-            configuration.protocol !== null &&
-            configuration.model !== null &&
-            (images.images?.length ?? 0) > 0 &&
-            !supportsNativeInput(configuration.protocol, configuration.model, "image", options.capabilities)) {
-            sendFailure(response, 400, "bad_request", "当前模型未声明图片输入能力；请移除图片或切换支持视觉的模型");
-            return;
-        }
+        const policy = getAttachmentDeliveryPolicy(configuration?.configured === true ? configuration : null, options.capabilities ?? new Map(), options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES, options.attachmentProviderPolicies);
+        const { protocol, model, catalog, providerModels } = policy;
         let finalText = text;
-        const documents = [];
         const resolved = [];
         if (attachmentRefs.paths.length > 0) {
             if (options.attachments === undefined) {
@@ -623,7 +623,7 @@ export async function startWebServer(options) {
             }
             try {
                 for (const requested of attachmentRefs.paths) {
-                    resolved.push(await options.attachments.fromPath(requested, options.host.current().sessionId));
+                    resolved.push(await options.attachments.fromPath(requested, session.sessionId));
                 }
             }
             catch (error) {
@@ -634,35 +634,28 @@ export async function startWebServer(options) {
             const block = renderAttachmentBlock(resolved);
             finalText =
                 block === null ? text : text.trim().length === 0 ? block : `${text.trim()}\n\n${block}`;
-            if (configuration?.configured === true &&
-                configuration.protocol !== null &&
-                configuration.model !== null) {
-                for (const attachment of resolved) {
-                    const delivery = resolveAttachmentDelivery({
-                        attachment,
-                        protocol: configuration.protocol,
-                        model: configuration.model,
-                        catalog: options.capabilities ?? new Map(),
-                        nativePdfMaxBytes: options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
-                    });
-                    if (attachment.kind !== "pdf" || delivery.mode !== "native")
-                        continue;
-                    try {
-                        documents.push({
-                            name: attachment.name,
-                            mediaType: "application/pdf",
-                            base64: (await options.attachments.readBytes(attachment, options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES)).toString("base64"),
-                        });
-                    }
-                    catch {
-                        // The path block remains; the model can use read_pdf instead.
-                    }
-                }
-            }
         }
-        const run = options.host
-            .current()
-            .controller.submit(finalText, images.images, documents.length === 0 ? undefined : documents, resolved.length === 0 ? undefined : resolved);
+        let inlineImages = images.images;
+        if (resolved.some((attachment) => attachment.kind === "image")) {
+            // Older composer builds also supplied inline copies of their path attachments.
+            inlineImages = undefined;
+        }
+        else if (inlineImages?.length &&
+            protocol !== null &&
+            model !== null &&
+            options.capabilities !== undefined &&
+            !supportsNativeInput(protocol, model, "image", catalog, providerModels)) {
+            sendFailure(response, 400, "bad_request", "当前模型未声明图片输入能力；请先上传图片以使用路径附件");
+            return;
+        }
+        const media = options.attachments === undefined
+            ? undefined
+            : await prepareAttachmentMedia(resolved, policy, options.attachments.readBytes);
+        if (options.host.isSwitching() || options.host.current().controller !== session.controller) {
+            sendFailure(response, 409, "conflict", "session changed while preparing the message");
+            return;
+        }
+        const run = session.controller.submit(finalText, media?.images.length ? media.images : inlineImages, media?.documents.length ? media.documents : undefined, resolved.length === 0 ? undefined : resolved);
         // The Run outlives this request: its progress is delivered by SSE, exactly
         // like the terminal's composer, so the response must not wait for the result.
         void run.catch((error) => {

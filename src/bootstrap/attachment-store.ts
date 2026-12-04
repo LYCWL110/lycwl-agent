@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { type Attachment, attachmentKindOf, mediaTypeOf } from "../domain/attachment/attachment.ts";
+import { MAX_PATH_ATTACHMENT_BYTES } from "../domain/attachment/limits.ts";
 import {
   CheckedFileError,
   openCheckedFile,
@@ -17,7 +18,6 @@ import type {
 } from "../web/protocol.ts";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
-const MAX_PATH_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
 export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"] as const;
@@ -56,6 +56,7 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
     Attachment,
     Awaited<ReturnType<typeof openCheckedFile>>["info"]
   >();
+  const managed = new Map<string, Attachment>();
 
   async function openAttachment(requested: string, allowOutside = false) {
     try {
@@ -80,26 +81,37 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
     }
   }
 
-  function managedAttachment(
+  async function managedAttachment(
     name: string,
     mediaType: string,
     target: string,
     bytes: number,
     sessionId: string,
     source: "user" | "upload",
-  ): Attachment {
-    return {
+  ): Promise<Attachment> {
+    const { handle, absolutePath, resolvedPath, info } = await openAttachment(target);
+    await handle.close();
+    if (Number(info.size) !== bytes) throw new CheckedFileError("file_changed");
+    const attachment: Attachment = {
       id: randomUUID(),
       name,
-      path: target,
+      path: absolutePath,
       mediaType,
       bytes,
       kind: attachmentKindOf(name, mediaType),
       source,
       sessionId,
       createdAt: new Date().toISOString(),
+      modifiedAtMs: Number(info.mtimeMs),
       ownership: "managed",
     };
+    inspectedFiles.set(attachment, info);
+    managed.set(resolvedPath, attachment);
+    if (managed.size > 4096) {
+      const oldest = managed.keys().next().value;
+      if (oldest !== undefined) managed.delete(oldest);
+    }
+    return attachment;
   }
 
   async function writeManagedStream(
@@ -197,8 +209,23 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
     },
 
     async fromPath(requestedPath: string, sessionId: string): Promise<Attachment> {
-      const { handle, absolutePath, info } = await openAttachment(requestedPath);
+      const { handle, absolutePath, resolvedPath, workspaceRoot, info } =
+        await openAttachment(requestedPath);
       await handle.close();
+      const managedRoot = path.join(workspaceRoot, ...ATTACHMENT_STORAGE_DIRECTORY);
+      const insideStorage = isWithin(managedRoot, resolvedPath);
+      if (
+        insideStorage &&
+        !isWithin(path.join(managedRoot, safeSession(sessionId)), resolvedPath)
+      ) {
+        throw new AttachmentError("invalid_path", "attachment belongs to a different session");
+      }
+      const existing = managed.get(resolvedPath);
+      if (existing?.sessionId === sessionId) {
+        const inspected = inspectedFiles.get(existing);
+        if (inspected !== undefined && sameFileVersion(inspected, info)) return existing;
+        throw new CheckedFileError("file_changed");
+      }
       const name = path.basename(absolutePath);
       const mediaType = mediaTypeOf(name);
       const attachment: Attachment = {
@@ -211,7 +238,8 @@ export function createAttachmentStore(options: AttachmentStoreOptions): WebAttac
         source: "user",
         sessionId,
         createdAt: new Date().toISOString(),
-        ownership: "original",
+        modifiedAtMs: Number(info.mtimeMs),
+        ownership: insideStorage ? "managed" : "original",
       };
       inspectedFiles.set(attachment, info);
       return attachment;

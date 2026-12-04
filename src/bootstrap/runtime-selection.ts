@@ -21,6 +21,12 @@ import { createSkillLoader } from "../adapters/windows/skill-loader.ts";
 import { createSyntaxChecker, defaultTscEntry } from "../adapters/windows/syntax-checker.ts";
 import type { RuntimeCoordinator } from "../application/coordinator/runtime-coordinator.ts";
 import { deriveTaskReport } from "../application/task-report/derive-task-report.ts";
+import {
+  type AttachmentProviderPolicies,
+  attachmentProviderKey,
+  type CapabilityCatalog,
+  supportsNativeInput,
+} from "../domain/attachment/capabilities.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "../domain/config/model-context.ts";
 import { type ProviderConfig, readProviderConfig } from "../domain/config/provider-config.ts";
 import { computeContextBudget, conservativeEstimate } from "../domain/context/context-budget.ts";
@@ -100,6 +106,8 @@ export type SelectRuntimeOptions = Readonly<{
   dataDirectory: string;
   stateDirectory?: string;
   settings: unknown;
+  capabilityCatalog?: CapabilityCatalog;
+  attachmentProviderPolicies?: AttachmentProviderPolicies;
   /** True when a settings document exists at all. */
   hasSettings: boolean;
   /**
@@ -513,6 +521,7 @@ export async function selectRuntime(options: SelectRuntimeOptions): Promise<Runt
     });
     const contextBudget = computed.ok ? computed.value : null;
     const budgetWarning = computed.ok ? null : `model requests blocked (${computed.code})`;
+    const attachmentProvider = attachmentProviderKey(effectiveConfig.baseUrl);
 
     return {
       kind: "real",
@@ -556,6 +565,15 @@ export async function selectRuntime(options: SelectRuntimeOptions): Promise<Runt
         extraToolDefinitions: mcpDefinitions,
         tools: createWorkspaceTools({
           workspaceRoot: options.workspaceRoot,
+          imageInputSupported: supportsNativeInput(
+            effectiveConfig.protocol,
+            effectiveConfig.model,
+            "image",
+            options.capabilityCatalog,
+            attachmentProvider === null
+              ? undefined
+              : options.attachmentProviderPolicies?.get(attachmentProvider)?.models,
+          ),
           // No interactive channel is attached to this gate, so it denies. Tools
           // that require approval still suspend and reach the TUI.
           approvals: { decide: async () => "denied" },

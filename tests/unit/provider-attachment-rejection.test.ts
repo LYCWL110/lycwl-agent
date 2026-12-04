@@ -24,4 +24,12 @@ describe("attachment rejection classification", () => {
       null,
     );
   });
+
+  it("only classifies a size rejection when it names media", () => {
+    assert.equal(
+      classifyAttachmentRejection(413, "PDF file is too large", "test")?.kind,
+      "invalid_response",
+    );
+    assert.equal(classifyAttachmentRejection(413, "Request body is too large", "test"), null);
+  });
 });

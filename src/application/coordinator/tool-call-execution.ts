@@ -17,7 +17,7 @@ import {
 } from "../../domain/tool-invocation/tool-invocation-state.ts";
 import type { ApprovalGate } from "../../ports/approval-gate.ts";
 import type { IdentifierFactory } from "../../ports/identity.ts";
-import type { ProviderToolCall } from "../../ports/model-provider.ts";
+import type { ProviderImage, ProviderToolCall } from "../../ports/model-provider.ts";
 import type { ToolExecutor } from "../../ports/tool-executor.ts";
 import { guardToolResultText } from "../../services/security/guarded-delivery.ts";
 
@@ -28,6 +28,7 @@ export type ToolCallOutcome =
       toolName: string;
       status: "succeeded" | "failed" | "denied";
       text: string | null;
+      image?: ProviderImage;
       /** Schemas discovered by this call, for the next provider request. */
       discoveredTools?: readonly string[];
       deliveryBlocked?: boolean;
@@ -523,6 +524,9 @@ async function dispatchAndExecute(
     toolName: call.toolName,
     status: result.status,
     text: delivery.text,
+    ...(result.status === "succeeded" && !delivery.deliveryBlocked && result.image !== undefined
+      ? { image: result.image }
+      : {}),
     ...(result.discoveredTools === undefined ? {} : { discoveredTools: result.discoveredTools }),
     deliveryBlocked: delivery.deliveryBlocked,
     ...(delivery.deliveryBlocked ? { deliveryBlockReason: delivery.reason } : {}),

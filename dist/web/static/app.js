@@ -62,14 +62,12 @@ const REASONING_LABELS = {
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const DELIVERY_REASONS = {
   supported: "模型支持原生输入",
-  too_large: "超过原生 PDF 大小上限",
+  too_large: "超过原生附件大小上限",
   unsupported: "模型或协议不支持",
   unknown: "模型能力未知",
   unconfigured: "尚未配置模型",
 };
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_IMAGES = 6;
 
 const USER_STATUS_LABELS = {
   queued: "已排队",
@@ -1589,14 +1587,15 @@ function renderAttachChips() {
   }
   dom.attachChips.hidden = state.shutdown;
   for (const attachment of state.attachments) {
-    const chip = el("div", attachment.image ? "attach-chip" : "attach-file");
+    const hasThumbnail = IMAGE_TYPES.has(attachment.mediaType) && attachment.bytes <= MAX_FILE_BYTES;
+    const chip = el("div", hasThumbnail ? "attach-chip" : "attach-file");
     chip.title = deliveryTitle(attachment);
     chip.addEventListener("click", () => {
       openAttachmentPreview(attachment);
     });
-    if (attachment.image) {
+    if (hasThumbnail) {
       const thumbnail = el("img");
-      thumbnail.src = attachment.image.dataUrl;
+      thumbnail.src = `${API.attachments}/content?path=${encodeURIComponent(attachment.path)}`;
       thumbnail.alt = attachment.name;
       chip.append(thumbnail);
     } else {
@@ -1689,15 +1688,11 @@ async function handleSend() {
     return;
   }
 
-  const images = state.attachments.flatMap(({ image }) =>
-    image ? [{ mediaType: image.mediaType, base64: image.base64 }] : [],
-  );
   const attachments = state.attachments.map((attachment) => ({ path: attachment.path }));
   state.sending = true;
   if (snapshot !== null) renderComposer(snapshot);
 
-  const body = { text };
-  if (images.length > 0) body.images = images;
+  const body = snapshot === null ? { text } : { text, sessionId: snapshot.sessionId };
   if (attachments.length > 0) body.attachments = attachments;
   const payload = await postJson(API.message, body);
   state.sending = false;
@@ -1739,7 +1734,6 @@ async function handleSlashCommand(raw) {
 
 async function addFiles(fileList) {
   const sessionId = state.snapshot?.sessionId;
-  let imageCount = state.attachments.filter((attachment) => attachment.image).length;
   const files = [...fileList];
   for (const file of files) {
     if (file.size > MAX_FILE_BYTES) {
@@ -1748,31 +1742,16 @@ async function addFiles(fileList) {
     }
     const payload = await uploadRawAttachment(file);
     if (state.snapshot?.sessionId !== sessionId) return;
-    if (payload === null) continue;
-    let image;
-    if (
-      IMAGE_TYPES.has(file.type) &&
-      imageCount < MAX_IMAGES &&
-      file.size <= MAX_IMAGE_BYTES
-    ) {
-      const data = await readImageFile(file);
-      if (state.snapshot?.sessionId !== sessionId) return;
-      if (data !== null) {
-        image = { ...data, mediaType: file.type };
-        imageCount += 1;
-      }
-    }
-    rememberAttachment(payload, image);
+    if (payload !== null) rememberAttachment(payload);
   }
   attachKey = "";
   renderAttachChips();
   if (state.snapshot !== null) renderComposer(state.snapshot);
 }
 
-function rememberAttachment(payload, image) {
+function rememberAttachment(payload) {
   const attachment = { ...payload.attachment };
   if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
-  if (image !== undefined) attachment.image = image;
   state.attachments.push(attachment);
 }
 
@@ -1861,23 +1840,6 @@ function openPathAttachmentModal() {
       void submit();
     });
     body.append(input, copyRow, status, button);
-  });
-}
-
-function readImageFile(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const comma = result.indexOf(",");
-      if (comma < 0) {
-        resolve(null);
-        return;
-      }
-      resolve({ dataUrl: result, base64: result.slice(comma + 1) });
-    };
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
   });
 }
 

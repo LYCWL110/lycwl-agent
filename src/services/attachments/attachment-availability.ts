@@ -1,7 +1,7 @@
-import { lstat } from "node:fs/promises";
-
 import type { Attachment } from "../../domain/attachment/attachment.ts";
+import { MAX_PATH_ATTACHMENT_BYTES } from "../../domain/attachment/limits.ts";
 import type { InternalEvent } from "../../ports/event-log.ts";
+import { CheckedFileError, openCheckedFile } from "../files/checked-file.ts";
 
 export type AttachmentAvailability = Readonly<{
   available: readonly Attachment[];
@@ -26,6 +26,7 @@ export function attachmentsFromEvents(events: readonly InternalEvent[]): readonl
 
 /** Re-check attachment paths without reading their contents. */
 export async function checkAttachmentAvailability(
+  workspaceRoot: string,
   attachments: readonly Attachment[],
 ): Promise<AttachmentAvailability> {
   const available: Attachment[] = [];
@@ -34,20 +35,24 @@ export async function checkAttachmentAvailability(
   const unsafe: Attachment[] = [];
   for (const attachment of attachments) {
     try {
-      const info = await lstat(attachment.path);
-      if (info.isSymbolicLink() || !info.isFile()) {
-        unsafe.push(attachment);
-        continue;
-      }
-      if (attachment.bytes > 0 && info.size !== attachment.bytes) {
+      const { handle, info } = await openCheckedFile(
+        workspaceRoot,
+        attachment.path,
+        MAX_PATH_ATTACHMENT_BYTES,
+      );
+      await handle.close();
+      if (
+        (attachment.bytes > 0 && Number(info.size) !== attachment.bytes) ||
+        (attachment.modifiedAtMs !== undefined && Number(info.mtimeMs) !== attachment.modifiedAtMs)
+      ) {
         changed.push(attachment);
         continue;
       }
       available.push(attachment);
     } catch (error) {
-      const code =
-        typeof error === "object" && error !== null && "code" in error ? error.code : null;
-      if (code === "ENOENT") missing.push(attachment);
+      const code = error instanceof CheckedFileError ? error.code : null;
+      if (code === "not_found") missing.push(attachment);
+      else if (code === "file_changed" || code === "file_too_large") changed.push(attachment);
       else unsafe.push(attachment);
     }
   }

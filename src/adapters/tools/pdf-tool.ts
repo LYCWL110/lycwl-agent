@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { NATIVE_IMAGE_MAX_BYTES } from "../../domain/attachment/limits.ts";
+import type { OwnedKeyRegistry } from "../../domain/security/owned-key-guard.ts";
 import type {
   ToolDefinition,
   ToolExecutionRequest,
@@ -9,7 +11,12 @@ import type {
   ToolExecutor,
 } from "../../ports/tool-executor.ts";
 import { CheckedFileError, readCheckedFile } from "../../services/files/checked-file.ts";
-import { extractPdfText, type JsPdfText } from "./pdf-js.ts";
+import {
+  assertProtectedBytes,
+  assertProtectedValue,
+  ProtectedDeliveryError,
+} from "../../services/security/guarded-delivery.ts";
+import { extractPdfText, type JsPdfText, PdfParseLimitError } from "./pdf-js.ts";
 
 const OUTPUT_MAX_CHARS = 20_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -24,8 +31,16 @@ export type PdfCommandResult = Readonly<{
 
 export type PdfToolDependencies = Readonly<{
   workspaceRoot: string;
+  imageInputSupported?: boolean;
+  ownedKeys?: OwnedKeyRegistry;
+  refreshOwnedKeys?: () => Promise<void>;
   /** Injected so tests do not need a system pdftotext. */
-  run?: (command: string, args: readonly string[], input: Buffer) => Promise<PdfCommandResult>;
+  run?: (
+    command: string,
+    args: readonly string[],
+    input: Buffer,
+    signal?: AbortSignal,
+  ) => Promise<PdfCommandResult>;
   /** Inject OCR for the no-text case; defaults to pdftoppm + tesseract. */
   ocr?: (input: Buffer, first: number, last: number) => Promise<string>;
 }>;
@@ -51,6 +66,14 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
       if (!parsed.ok) return { status: "failed", safeCode: parsed.code, text: null };
       if (request.signal?.aborted)
         return { status: "failed", safeCode: "tool_cancelled", text: null };
+      const renderPage = parsed.value.renderPage;
+      if (renderPage !== undefined && dependencies.imageInputSupported !== true) {
+        return {
+          status: "failed",
+          safeCode: "image_input_unavailable",
+          text: "The current model does not declare image input. Read the PDF as text or use OCR.",
+        };
+      }
 
       let file: Awaited<ReturnType<typeof readCheckedFile>>;
       try {
@@ -65,18 +88,79 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
       }
 
       let jsPdf: JsPdfText | null | undefined;
+      let parserLimited = false;
       const loadJsPdf = (): JsPdfText | null => {
         if (jsPdf === undefined) {
           try {
             jsPdf = extractPdfText(file.bytes);
-          } catch {
+          } catch (error) {
+            parserLimited = error instanceof PdfParseLimitError;
             jsPdf = null;
           }
         }
         return jsPdf;
       };
 
-      const pages = await readPageCount(file.bytes, run, loadJsPdf);
+      if (renderPage !== undefined) {
+        try {
+          await dependencies.refreshOwnedKeys?.();
+          const registry = dependencies.ownedKeys;
+          if (registry !== undefined && registry.keys.length > 0) {
+            assertProtectedBytes(registry, file.bytes);
+            const args = [
+              "-f",
+              String(renderPage),
+              "-l",
+              String(renderPage),
+              "-enc",
+              "UTF-8",
+              "-",
+              "-",
+            ];
+            const extracted = await run("pdftotext", args, file.bytes, request.signal).catch(
+              () => null,
+            );
+            const guardText =
+              extracted?.code === 0 ? extracted.stdout : loadJsPdf()?.pages[renderPage - 1];
+            if (!guardText?.trim()) {
+              return {
+                status: "failed",
+                safeCode: request.signal?.aborted ? "tool_cancelled" : "pdf_render_unverified_text",
+                text: "This PDF page has no verifiable text layer for the credential check. Use read_pdf with ocr:true to read a scanned page.",
+              };
+            }
+            assertProtectedValue(registry, guardText);
+          }
+          const image = await renderPdfPage(file.bytes, renderPage, request.signal);
+          return {
+            status: "succeeded",
+            text: `read_pdf: rendered page ${renderPage} of ${file.absolutePath}`,
+            image: { mediaType: "image/png", base64: image.toString("base64") },
+          };
+        } catch (error) {
+          if (error instanceof ProtectedDeliveryError) {
+            return {
+              status: "failed",
+              safeCode: "protected_delivery_blocked",
+              text: null,
+              deliveryBlocked: error.reason,
+            };
+          }
+          const unavailable = error instanceof Error && "code" in error && error.code === "ENOENT";
+          return {
+            status: "failed",
+            safeCode: request.signal?.aborted
+              ? "tool_cancelled"
+              : unavailable
+                ? "pdf_render_unavailable"
+                : "pdf_render_failed",
+            text: unavailable ? "Page rendering requires pdftoppm." : null,
+          };
+        }
+      }
+      const pages = await readPageCount(file.bytes, run, loadJsPdf, request.signal);
+      if (request.signal?.aborted)
+        return { status: "failed", safeCode: "tool_cancelled", text: null };
       if (parsed.value.info === true) {
         return {
           status: "succeeded",
@@ -102,7 +186,7 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
       let text: string | null = null;
       let failureCode = "pdf_extract_failed";
       try {
-        const result = await run("pdftotext", args, file.bytes);
+        const result = await run("pdftotext", args, file.bytes, request.signal);
         if (result.code === 0) {
           text = result.stdout.trim();
         } else {
@@ -121,7 +205,11 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
         if (parsedPdf !== null) text = jsTextForRange(parsedPdf, range);
       }
       if (text === null) {
-        return { status: "failed", safeCode: failureCode, text: null };
+        return {
+          status: "failed",
+          safeCode: parserLimited ? "pdf_parse_limit" : failureCode,
+          text: null,
+        };
       }
       let ocrUsed = false;
       let ocrLimited = false;
@@ -180,7 +268,13 @@ export function createReadPdfTool(dependencies: PdfToolDependencies): ToolExecut
 type ParsedArguments =
   | Readonly<{
       ok: true;
-      value: Readonly<{ path: string; pages?: string; info?: boolean; ocr?: boolean }>;
+      value: Readonly<{
+        path: string;
+        pages?: string;
+        info?: boolean;
+        ocr?: boolean;
+        renderPage?: number;
+      }>;
     }>
   | Readonly<{ ok: false; code: string }>;
 
@@ -200,6 +294,17 @@ function parseArguments(input: unknown): ParsedArguments {
   const ocr = record["ocr"];
   if (ocr !== undefined && typeof ocr !== "boolean")
     return { ok: false, code: "invalid_arguments" };
+  const renderPage = record["renderPage"];
+  if (
+    renderPage !== undefined &&
+    (typeof renderPage !== "number" ||
+      !Number.isSafeInteger(renderPage) ||
+      renderPage < 1 ||
+      pages !== undefined ||
+      info === true ||
+      ocr === true)
+  )
+    return { ok: false, code: "invalid_arguments" };
   return {
     ok: true,
     value: {
@@ -207,8 +312,30 @@ function parseArguments(input: unknown): ParsedArguments {
       ...(pages === undefined ? {} : { pages: pages as string }),
       ...(info === undefined ? {} : { info: info as boolean }),
       ...(ocr === undefined ? {} : { ocr: ocr as boolean }),
+      ...(renderPage === undefined ? {} : { renderPage }),
     },
   };
+}
+
+function renderPdfPage(input: Buffer, page: number, signal?: AbortSignal): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "pdftoppm",
+      ["-f", String(page), "-l", String(page), "-scale-to", "1600", "-png", "-singlefile", "-"],
+      {
+        encoding: "buffer",
+        timeout: RUN_TIMEOUT_MS,
+        maxBuffer: NATIVE_IMAGE_MAX_BYTES,
+        ...(signal === undefined ? {} : { signal }),
+      },
+      (error, stdout) => {
+        if (error !== null) reject(error);
+        else if (stdout.length === 0) reject(new Error("PDF page could not be rendered"));
+        else resolve(stdout);
+      },
+    );
+    child.stdin?.on("error", () => undefined).end(input);
+  });
 }
 
 function parsePageRange(
@@ -230,9 +357,10 @@ async function readPageCount(
   input: Buffer,
   run: NonNullable<PdfToolDependencies["run"]>,
   loadJsPdf: () => JsPdfText | null,
+  signal?: AbortSignal,
 ): Promise<number | null> {
   try {
-    const result = await run("pdfinfo", ["-"], input);
+    const result = await run("pdfinfo", ["-"], input, signal);
     if (result.code === 0) {
       const match = /^Pages:\s+(\d+)\s*$/m.exec(result.stdout);
       if (match !== null) {
@@ -243,7 +371,7 @@ async function readPageCount(
   } catch {
     // Fall through to the built-in parser.
   }
-  const parsed = loadJsPdf();
+  const parsed = signal?.aborted ? null : loadJsPdf();
   return parsed?.pageCount ?? null;
 }
 
@@ -263,12 +391,18 @@ function runPdfCommand(
   command: string,
   args: readonly string[],
   input?: Buffer,
+  signal?: AbortSignal,
 ): Promise<PdfCommandResult> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       command,
       [...args],
-      { encoding: "utf8", timeout: RUN_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 },
+      {
+        encoding: "utf8",
+        timeout: RUN_TIMEOUT_MS,
+        maxBuffer: 8 * 1024 * 1024,
+        ...(signal === undefined ? {} : { signal }),
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           if ("code" in error && typeof error.code === "number") {

@@ -71,7 +71,7 @@ export function classifyAttachmentRejection(status, bodyText, providerLabel) {
         return null;
     const text = bodyText.toLowerCase();
     const mentionsMedia = /\b(image|images|document|documents|pdf|file|files|media|content[ _-]?type|attachment)\b/u.test(text);
-    const mentionsRejection = /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support)\b/u.test(text);
+    const mentionsRejection = /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support|too (?:large|big)|(?:size|bytes?) limit|maximum (?:size|bytes?)|exceeds?)\b/u.test(text);
     return mentionsMedia && mentionsRejection
         ? { kind: "invalid_response", safeCode: `${providerLabel}_attachment_rejected` }
         : null;

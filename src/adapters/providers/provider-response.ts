@@ -111,7 +111,7 @@ export function classifyAttachmentRejection(
       text,
     );
   const mentionsRejection =
-    /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support)\b/u.test(
+    /\b(unsupported|not supported|invalid|cannot|can't|unable|reject|does not support|too (?:large|big)|(?:size|bytes?) limit|maximum (?:size|bytes?)|exceeds?)\b/u.test(
       text,
     );
   return mentionsMedia && mentionsRejection

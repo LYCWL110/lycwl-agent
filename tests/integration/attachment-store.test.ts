@@ -68,6 +68,24 @@ describe("attachment store", () => {
     }
   });
 
+  it("keeps a managed attachment's declared MIME and refuses a different session", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      const attachment = await store.upload(
+        { name: "untitled", mediaType: "image/png", base64: "UE5H" },
+        "session-1",
+      );
+      const resolved = await store.fromPath(attachment.path, "session-1");
+      assert.equal(resolved, attachment);
+      assert.equal(resolved.mediaType, "image/png");
+      assert.equal((await store.readBytes(resolved, 8)).toString(), "PNG");
+      await assert.rejects(store.fromPath(attachment.path, "session-2"), /different session/u);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("aborts a stream that exceeds the quota and removes the partial file", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
     try {

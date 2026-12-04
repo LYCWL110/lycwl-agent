@@ -65,4 +65,30 @@ describe("model attachment fallback", () => {
     assert.equal(outcome.kind, "authentication_failure");
     assert.equal(calls, 1);
   });
+
+  it("does not downgrade after emitting response text", async () => {
+    let calls = 0;
+    const outcome = await completeWithBoundedRetries(
+      {
+        provider: {
+          async complete() {
+            throw new Error("expected streaming");
+          },
+          async stream(_request, onDelta) {
+            calls += 1;
+            onDelta({ kind: "text", text: "started" });
+            return { kind: "invalid_response", safeCode: "test_attachment_rejected" };
+          },
+        },
+        onDelta: () => undefined,
+        sleep: async () => undefined,
+        onRequestStarted: async () => ({ ok: true }),
+        onRetryScheduled: async () => undefined,
+      },
+      "request-1",
+      [{ kind: "user", text: "inspect", images: [{ mediaType: "image/png", base64: "AAAA" }] }],
+    );
+    assert.deepEqual(outcome, { kind: "invalid_response", safeCode: "test_attachment_rejected" });
+    assert.equal(calls, 1);
+  });
 });

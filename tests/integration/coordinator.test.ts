@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { InMemoryEventLog } from "../../src/application/coordinator/event-log.ts";
 import { replayRun } from "../../src/application/coordinator/replay.ts";
 import { RuntimeCoordinator } from "../../src/application/coordinator/runtime-coordinator.ts";
+import type { ToolExecutor } from "../../src/ports/tool-executor.ts";
 import {
   JsonDigest,
   RecordingTools,
@@ -20,7 +21,7 @@ const CALL = {
 
 function dependencies(
   provider: ScriptedProvider,
-  tools: RecordingTools,
+  tools: ToolExecutor,
   approvals: ScriptedApprovalGate,
 ) {
   const ids = new SequenceIds("test");
@@ -43,6 +44,43 @@ function dependencies(
 }
 
 describe("deterministic Runtime coordinator", () => {
+  it("sends generated page images after all tool results without persisting the bytes", async () => {
+    const call = { ...CALL, toolName: "read_pdf" };
+    const provider = new ScriptedProvider([
+      {
+        kind: "completed",
+        toolCalls: [call, { ...call, providerToolCallId: "page-2" }],
+        text: null,
+      },
+      { kind: "completed", toolCalls: [], text: "done" },
+      { kind: "completed", toolCalls: [], text: "continued" },
+    ]);
+    const image = { mediaType: "image/png", base64: "dmlzdWFsLXRlc3Q=" } as const;
+    const tools: ToolExecutor = {
+      getDefinition: (name) => ({
+        name,
+        version: "1",
+        sideEffectClass: "read_only",
+        requiresApproval: false,
+        concurrencySafe: false,
+      }),
+      execute: async () => ({ status: "succeeded", text: "rendered page", image }),
+    };
+    const { coordinator } = dependencies(provider, tools, new ScriptedApprovalGate([]));
+    const result = await coordinator.run("inspect the pages");
+    assert.equal(result.status, "completed");
+    const tail = provider.requests[1]?.conversation.slice(-3) ?? [];
+    assert.deepEqual(
+      tail.map(({ kind }) => kind),
+      ["tool_result", "tool_result", "user"],
+    );
+    const media = tail.at(-1);
+    assert.ok(media?.kind === "user");
+    assert.deepEqual(media.images, [image, image]);
+    assert.ok(!JSON.stringify(result.events).includes(image.base64));
+    await coordinator.run("continue");
+    assert.ok(!JSON.stringify(provider.requests[2]?.conversation).includes(image.base64));
+  });
   it("executes one approved fake tool and replays the completed Run", async () => {
     const provider = new ScriptedProvider([
       { kind: "completed", toolCalls: [CALL], text: null },

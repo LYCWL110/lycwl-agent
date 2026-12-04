@@ -104,10 +104,10 @@ function inputModalitiesOf(model: Record<string, unknown>): ReadonlySet<InputMod
     if (typeof raw !== "string") continue;
     const normalized = raw.toLowerCase();
     if (normalized === "text") values.add("text");
-    else if (normalized.startsWith("image/")) values.add("image");
-    else if (normalized === "application/pdf") values.add("pdf");
-    else if (normalized.startsWith("audio/")) values.add("audio");
-    else if (normalized.startsWith("video/")) values.add("video");
+    else if (normalized === "image" || normalized.startsWith("image/")) values.add("image");
+    else if (normalized === "pdf" || normalized === "application/pdf") values.add("pdf");
+    else if (normalized === "audio" || normalized.startsWith("audio/")) values.add("audio");
+    else if (normalized === "video" || normalized.startsWith("video/")) values.add("video");
   }
   return values;
 }

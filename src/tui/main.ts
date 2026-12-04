@@ -1,6 +1,7 @@
 import { type Instance, type RenderOptions, render } from "ink";
 import { createElement, type ReactElement } from "react";
 
+import type { Attachment } from "../domain/attachment/attachment.ts";
 import { App } from "./app.ts";
 import type { TuiController, TuiNavigationRequest } from "./controller.ts";
 
@@ -29,14 +30,15 @@ export type StartTuiOptions = Readonly<{
     | Readonly<{ kind: "too_large" }>
     | Readonly<{ kind: "unavailable" }>
   >;
-  /** Resolve attached paths into native document blocks when the model accepts them. */
-  prepareDocuments?: (
-    paths: readonly string[],
-  ) => Promise<readonly import("../ports/model-provider.ts").ProviderDocument[]>;
+  /** Resolve attached paths into native media when the model accepts them. */
+  prepareAttachments?: (attachments: readonly Attachment[]) => Promise<
+    Readonly<{
+      images: readonly import("../ports/model-provider.ts").ProviderImage[];
+      documents: readonly import("../ports/model-provider.ts").ProviderDocument[];
+    }>
+  >;
   /** Validate a path when /attach is typed. */
   onAttachPath?: import("./app.ts").AppProps["onAttachPath"];
-  /** False when the current model has no native image input. */
-  imageInputSupported?: boolean;
   /** Injected terminal streams/mount for lifecycle verification. */
   mount?: (element: ReactElement, options: RenderOptions) => Pick<Instance, "rerender" | "unmount">;
 }>;
@@ -123,19 +125,15 @@ export function startTui(
       onSessionDelete: (sessionId) => {
         void controller.deleteSession(sessionId).then(refresh);
       },
-      onSubmit: async (text, images, attachmentPaths, attachments) => {
-        const documents =
-          attachmentPaths === undefined || options.prepareDocuments === undefined
+      onSubmit: async (text, images, _paths, attachments) => {
+        const media =
+          attachments === undefined || options.prepareAttachments === undefined
             ? undefined
-            : await options.prepareDocuments(attachmentPaths);
-        const imageNotice =
-          options.imageInputSupported === false && images !== undefined && images.length > 0
-            ? "[attachment notice] the current model does not support image input; images are not sent inline"
-            : null;
+            : await options.prepareAttachments(attachments);
         const accepted = await controller.submit(
-          imageNotice === null ? text : `${text}\n\n${imageNotice}`,
-          options.imageInputSupported === false ? undefined : images,
-          documents,
+          text,
+          media === undefined ? images : media.images.length === 0 ? undefined : media.images,
+          media?.documents.length ? media.documents : undefined,
           attachments,
         );
         const request = controller.takeNavigationRequest();
