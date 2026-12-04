@@ -9,7 +9,7 @@ import { createFileVault } from "../adapters/windows/file-credential-vault.ts";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.ts";
 import {
   getAttachmentDeliveryPolicy,
-  resolveAttachmentDelivery,
+  planAttachmentDelivery,
 } from "../domain/attachment/delivery.ts";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.ts";
 import { readMcpServerEntries } from "../domain/config/mcp-edit.ts";
@@ -316,6 +316,7 @@ async function startSession(): Promise<void> {
     workspaceRoot: process.cwd(),
     ...attachmentLimits,
   });
+  const attachmentSessionId = sessionId;
   startTui(
     createTuiController({
       ...(chosen.kind === "real" ? { memory: chosen.memory } : {}),
@@ -492,25 +493,17 @@ async function startSession(): Promise<void> {
               mediaType: result.image.mediaType,
               base64: result.image.base64,
             },
-            sessionId,
+            attachmentSessionId,
           );
-          return {
-            ...result,
-            attachment,
-            delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
-          };
+          return { ...result, attachment };
         } catch {
           return { kind: "unavailable" as const };
         }
       },
       onAttachPath: async (requested) => {
         try {
-          const attachment = await attachmentStore.fromPath(requested, sessionId);
-          return {
-            ok: true,
-            attachment,
-            delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
-          };
+          const attachment = await attachmentStore.fromPath(requested, attachmentSessionId);
+          return { ok: true, attachment };
         } catch (error) {
           return {
             ok: false,
@@ -518,9 +511,12 @@ async function startSession(): Promise<void> {
           };
         }
       },
-      prepareAttachments: (attachments) => {
-        return prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes);
-      },
+      planAttachments: (attachments) => planAttachmentDelivery(attachments, deliveryPolicy),
+      trackAttachment: attachmentStore.trackDraft,
+      discardAttachments: (refs) => attachmentStore.discardDrafts(attachmentSessionId, refs),
+      reserveAttachmentSubmission: attachmentStore.reserveSubmission,
+      prepareAttachments: (attachments) =>
+        prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes),
       modeLabel: permissionMode,
       onConfigRequest: openConfig,
       sessionId,

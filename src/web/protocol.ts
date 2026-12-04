@@ -151,7 +151,12 @@ export type WebAttachmentStreamUpload = Readonly<{
 }>;
 
 export type WebAttachmentResponse =
-  | Readonly<{ ok: true; attachment: WebAttachment; delivery?: AttachmentDelivery }>
+  | Readonly<{
+      ok: true;
+      attachment: WebAttachment;
+      delivery?: AttachmentDelivery;
+      draftRef?: string;
+    }>
   | Readonly<{ ok: false; code: string; message: string }>;
 
 export type WebAttachmentService = Readonly<{
@@ -163,6 +168,11 @@ export type WebAttachmentService = Readonly<{
   importCopy?: (requestedPath: string, sessionId: string) => Promise<WebAttachment>;
   /** Optional streaming path; falls back to `upload` with a buffered body. */
   uploadStream?: (request: WebAttachmentStreamUpload, sessionId: string) => Promise<WebAttachment>;
+  trackDraft?: (attachment: WebAttachment) => string | undefined;
+  discardDrafts?: (sessionId: string, refs: readonly string[]) => Promise<void>;
+  reserveSubmission?: (
+    attachments: readonly WebAttachment[],
+  ) => ((accepted: boolean) => Promise<void>) | null;
 }>;
 
 export type WebMessageRequest = Readonly<{

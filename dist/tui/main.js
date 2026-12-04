@@ -54,6 +54,15 @@ export function startTui(controller, options = {}) {
             ? {}
             : { onPasteImage: options.readClipboardImage }),
         ...(options.onAttachPath === undefined ? {} : { onAttachPath: options.onAttachPath }),
+        ...(options.planAttachments === undefined
+            ? {}
+            : { planAttachments: options.planAttachments }),
+        ...(options.trackAttachment === undefined
+            ? {}
+            : { trackAttachment: options.trackAttachment }),
+        ...(options.discardAttachments === undefined
+            ? {}
+            : { discardAttachments: options.discardAttachments }),
         onMcpAdd: (entry) => {
             void controller.addMcpServer(entry).then(refresh);
         },
@@ -84,17 +93,37 @@ export function startTui(controller, options = {}) {
             void controller.deleteSession(sessionId).then(refresh);
         },
         onSubmit: async (text, images, _paths, attachments) => {
-            const media = attachments === undefined || options.prepareAttachments === undefined
+            const finish = attachments === undefined
                 ? undefined
-                : await options.prepareAttachments(attachments);
-            const accepted = await controller.submit(text, media === undefined ? images : media.images.length === 0 ? undefined : media.images, media?.documents.length ? media.documents : undefined, attachments);
-            const request = controller.takeNavigationRequest();
-            if (request !== null) {
-                await closeSession(request);
-                return accepted;
+                : options.reserveAttachmentSubmission?.(attachments);
+            if (finish === null)
+                return false;
+            let started = false;
+            try {
+                const media = attachments === undefined || options.prepareAttachments === undefined
+                    ? undefined
+                    : await options.prepareAttachments(attachments);
+                const accepted = await controller.submit(text, media === undefined ? images : media.images.length === 0 ? undefined : media.images, media?.documents.length ? media.documents : undefined, attachments, finish === undefined
+                    ? undefined
+                    : () => {
+                        started = true;
+                        void finish(true);
+                    });
+                const request = controller.takeNavigationRequest();
+                if (request !== null)
+                    await closeSession(request);
+                return finish === undefined ? accepted : started;
             }
-            refresh();
-            return accepted;
+            catch (error) {
+                if (!started)
+                    throw error;
+                return true;
+            }
+            finally {
+                if (!started)
+                    await finish?.(false);
+                refresh();
+            }
         },
         onApprove: () => {
             void controller.approve().then(refresh);

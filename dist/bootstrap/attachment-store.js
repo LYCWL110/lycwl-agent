@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { MAX_PATH_ATTACHMENT_BYTES } from "../domain/attachment/limits.js";
 import { CheckedFileError, openCheckedFile, readCheckedBytes, sameFileVersion, } from "../services/files/checked-file.js";
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const DEFAULT_QUOTA_BYTES = 512 * 1024 * 1024;
+const MAX_TRACKED_DRAFT_REFS = 4096;
 export const DEFAULT_ATTACHMENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ATTACHMENT_STORAGE_DIRECTORY = [".lycwl", "attachments"];
 export class AttachmentError extends Error {
@@ -22,6 +24,13 @@ export function createAttachmentStore(options) {
     const now = options.now ?? Date.now;
     const inspectedFiles = new WeakMap();
     const managed = new Map();
+    const createdHere = new WeakSet();
+    const retained = new WeakSet();
+    const discarding = new WeakSet();
+    const pending = new WeakMap();
+    const released = new WeakSet();
+    const draftRefs = new Map();
+    const refsByFile = new WeakMap();
     async function openAttachment(requested, allowOutside = false) {
         try {
             return await openCheckedFile(options.workspaceRoot, requested, MAX_PATH_ATTACHMENT_BYTES, allowOutside);
@@ -58,13 +67,62 @@ export function createAttachmentStore(options) {
             ownership: "managed",
         };
         inspectedFiles.set(attachment, info);
+        createdHere.add(attachment);
         managed.set(resolvedPath, attachment);
         if (managed.size > 4096) {
-            const oldest = managed.keys().next().value;
-            if (oldest !== undefined)
-                managed.delete(oldest);
+            for (const [file, cached] of managed) {
+                if (cached === attachment ||
+                    refsByFile.has(cached) ||
+                    pending.has(cached) ||
+                    discarding.has(cached))
+                    continue;
+                managed.delete(file);
+                createdHere.delete(cached);
+                break;
+            }
         }
         return attachment;
+    }
+    function preserve(attachment) {
+        retained.add(attachment);
+        for (const ref of refsByFile.get(attachment) ?? [])
+            draftRefs.delete(ref);
+        refsByFile.delete(attachment);
+    }
+    async function collectDiscarded(attachment, sessionId) {
+        if (retained.has(attachment) ||
+            discarding.has(attachment) ||
+            pending.has(attachment) ||
+            refsByFile.has(attachment))
+            return;
+        discarding.add(attachment);
+        let removed = false;
+        try {
+            const inspected = inspectedFiles.get(attachment);
+            if (inspected === undefined)
+                return;
+            const managedRoot = await resolveManagedRoot(options.workspaceRoot);
+            if (managedRoot === null)
+                return;
+            const sessionDirectory = path.join(managedRoot, safeSession(sessionId));
+            const file = await openAttachment(attachment.path);
+            await file.handle.close();
+            if (path.dirname(file.resolvedPath) !== sessionDirectory ||
+                path.dirname(file.absolutePath) !== sessionDirectory ||
+                !sameFileVersion(inspected, file.info))
+                return;
+            removed = await removeManagedAttachment(sessionDirectory, file.resolvedPath, inspected);
+            if (removed)
+                managed.delete(file.resolvedPath);
+        }
+        catch (error) {
+            if (!(error instanceof AttachmentError || error instanceof CheckedFileError))
+                throw error;
+        }
+        finally {
+            if (!removed)
+                discarding.delete(attachment);
+        }
     }
     async function writeManagedStream(request, sessionId, maxBytes, source) {
         const name = safeName(request.name);
@@ -102,7 +160,7 @@ export function createAttachmentStore(options) {
         await rename(temporary, target);
         return managedAttachment(name, mediaType, target, total, sessionId, source);
     }
-    return {
+    const store = {
         async upload(request, sessionId) {
             const bytes = decodeBase64(request.base64);
             if (bytes === null || bytes.byteLength === 0)
@@ -147,6 +205,8 @@ export function createAttachmentStore(options) {
             }
             const existing = managed.get(resolvedPath);
             if (existing?.sessionId === sessionId) {
+                if (discarding.has(existing))
+                    throw new AttachmentError("not_found", "draft was removed");
                 const inspected = inspectedFiles.get(existing);
                 if (inspected !== undefined && sameFileVersion(inspected, info))
                     return existing;
@@ -191,23 +251,104 @@ export function createAttachmentStore(options) {
                 throw error;
             }
         },
+        trackDraft(attachment) {
+            if (discarding.has(attachment))
+                throw new AttachmentError("not_found", "draft was removed");
+            if (!createdHere.has(attachment) || retained.has(attachment))
+                return undefined;
+            if (draftRefs.size >= MAX_TRACKED_DRAFT_REFS) {
+                preserve(attachment);
+                return undefined;
+            }
+            const ref = randomUUID();
+            const refs = refsByFile.get(attachment) ?? new Set();
+            refs.add(ref);
+            refsByFile.set(attachment, refs);
+            draftRefs.set(ref, attachment);
+            return ref;
+        },
+        reserveSubmission(attachments) {
+            if (attachments.some((attachment) => discarding.has(attachment)))
+                return null;
+            const files = [...new Set(attachments.filter((attachment) => createdHere.has(attachment)))];
+            for (const file of files)
+                pending.set(file, (pending.get(file) ?? 0) + 1);
+            let finished = false;
+            return async (accepted) => {
+                if (finished)
+                    return;
+                finished = true;
+                const reclaim = [];
+                for (const file of files) {
+                    const count = (pending.get(file) ?? 1) - 1;
+                    if (count === 0)
+                        pending.delete(file);
+                    else
+                        pending.set(file, count);
+                    if (accepted) {
+                        preserve(file);
+                    }
+                    else if (released.has(file) && file.sessionId !== undefined) {
+                        reclaim.push(collectDiscarded(file, file.sessionId));
+                    }
+                }
+                await Promise.all(reclaim);
+            };
+        },
+        async discardDrafts(sessionId, refs) {
+            const candidates = [];
+            for (const ref of refs) {
+                const attachment = draftRefs.get(ref);
+                if (attachment === undefined || attachment.sessionId !== sessionId)
+                    continue;
+                draftRefs.delete(ref);
+                const remaining = refsByFile.get(attachment);
+                remaining?.delete(ref);
+                if (remaining?.size === 0) {
+                    refsByFile.delete(attachment);
+                    released.add(attachment);
+                    candidates.push(attachment);
+                }
+            }
+            for (const attachment of candidates)
+                await collectDiscarded(attachment, sessionId);
+        },
+    };
+    return {
+        ...store,
+        preserveHistory(sessionId, attachments) {
+            for (const { path: attachmentPath } of attachments) {
+                const file = managed.get(attachmentPath);
+                if (file?.sessionId === sessionId)
+                    preserve(file);
+            }
+        },
     };
 }
-/** Remove one system-managed copy. User-owned paths are never deleted. */
-export async function removeManagedAttachment(workspaceRoot, attachmentPath) {
-    const workspaceReal = await realpath(workspaceRoot);
-    const managedRoot = await realpath(path.join(workspaceRoot, ...ATTACHMENT_STORAGE_DIRECTORY)).catch(() => null);
-    if (managedRoot === null)
-        return;
-    const targetReal = await realpath(attachmentPath).catch(() => null);
-    if (targetReal === null)
-        return;
-    if (!isWithin(managedRoot, targetReal) || !isWithin(workspaceReal, targetReal))
-        throw new AttachmentError("not_managed", "attachment is not a managed copy");
-    const info = await lstat(targetReal);
-    if (info.isSymbolicLink() || !info.isFile())
-        throw new AttachmentError("not_managed", "attachment is not a managed file");
-    await rm(targetReal);
+async function removeManagedAttachment(sessionDirectory, attachmentPath, inspected) {
+    const linux = process.platform === "linux";
+    const directory = linux
+        ? await open(sessionDirectory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+        : null;
+    try {
+        const root = directory === null ? sessionDirectory : `/proc/self/fd/${directory.fd}`;
+        if ((await realpath(root)) !== sessionDirectory)
+            return false;
+        const target = path.join(root, path.basename(attachmentPath));
+        const info = await lstat(target, { bigint: true });
+        if (!info.isFile() || !sameFileVersion(inspected, info))
+            return false;
+        await rm(target);
+        return true;
+    }
+    catch (error) {
+        if (error.code !== "ENOENT")
+            throw error;
+        return false;
+    }
+    finally {
+        await directory?.close();
+    }
 }
 export async function deleteSessionAttachments(workspaceRoot, sessionId) {
     const managedRoot = await resolveManagedRoot(workspaceRoot);

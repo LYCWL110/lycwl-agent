@@ -167,9 +167,9 @@ export async function launchWeb(options) {
             },
             sessionCatalog,
         });
-        const attachmentWarnings = chosen.kind === "real"
-            ? attachmentAvailabilityWarnings(await checkAttachmentAvailability(options.workspaceRoot, attachmentsFromEvents(chosen.historyEvents)))
-            : [];
+        const historicalAttachments = chosen.kind === "real" ? attachmentsFromEvents(chosen.historyEvents) : [];
+        attachmentStore.preserveHistory(sessionId, historicalAttachments);
+        const attachmentWarnings = attachmentAvailabilityWarnings(await checkAttachmentAvailability(options.workspaceRoot, historicalAttachments));
         return {
             sessionId,
             controller,

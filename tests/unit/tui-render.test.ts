@@ -4,6 +4,7 @@ import { render } from "ink-testing-library";
 import { createElement, useState } from "react";
 import { describe, expect, it } from "vitest";
 
+import { planAttachmentDelivery } from "../../src/domain/attachment/delivery.ts";
 import type { ProviderImage } from "../../src/ports/model-provider.ts";
 import { App } from "../../src/tui/app.ts";
 import { cellWidth } from "../../src/tui/chrome.ts";
@@ -40,6 +41,57 @@ function renderApp(view: TuiViewState, viewport?: { columns: number; rows: numbe
 }
 
 describe("clipboard attachment removal", () => {
+  it("replans the draft and releases each reference as attachments are removed", async () => {
+    let pasted = 0;
+    const discarded: string[][] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        capabilities: MONO,
+        viewport: { columns: 100, rows: 24 },
+        onPasteImage: async () => {
+          const id = String(++pasted);
+          return {
+            kind: "image" as const,
+            image: { mediaType: "image/png" as const, base64: id },
+            attachment: {
+              id,
+              name: `${id}.png`,
+              path: `/workspace/${id}.png`,
+              mediaType: "image/png",
+              bytes: 8 * 1024 * 1024,
+              kind: "image" as const,
+            },
+          };
+        },
+        planAttachments: (attachments) =>
+          planAttachmentDelivery(attachments, {
+            protocol: "openai_chat",
+            model: "vision",
+            catalog: new Map([["vision", new Set(["image"] as const)]]),
+            nativePdfMaxBytes: 8 * 1024 * 1024,
+          }),
+        trackAttachment: (attachment) => attachment.id,
+        discardAttachments: async (refs) => {
+          discarded.push([...refs]);
+        },
+      }),
+    );
+    try {
+      for (let index = 0; index < 3; index++) await press(instance.stdin, "\u0016");
+      expect(instance.lastFrame()).toContain("2 native, 1 path");
+      await press(instance.stdin, "/detach 1");
+      await press(instance.stdin, "\r");
+      expect(instance.lastFrame()).toContain("2 native, 0 path");
+      await press(instance.stdin, "/detach");
+      await press(instance.stdin, "\r");
+      expect(discarded).toEqual([["1"], ["2", "3"]]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
   for (const [command, expected] of [
     ["/detach 1", ["2"]],
     ["/detach", []],

@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 
 import type { Attachment } from "../../src/domain/attachment/attachment.ts";
 import type { CapabilityCatalog, InputModality } from "../../src/domain/attachment/capabilities.ts";
-import { resolveAttachmentDelivery } from "../../src/domain/attachment/delivery.ts";
+import {
+  planAttachmentDelivery,
+  resolveAttachmentDelivery,
+} from "../../src/domain/attachment/delivery.ts";
 import { NATIVE_IMAGE_MAX_BYTES } from "../../src/domain/attachment/limits.ts";
 import { prepareAttachmentMedia } from "../../src/services/attachments/prepare-media.ts";
 
@@ -25,6 +28,48 @@ const catalog: CapabilityCatalog = new Map([
 ]);
 
 describe("attachment delivery", () => {
+  it("uses the same image count and batch budget for planning and preparing a send", async () => {
+    const policy = {
+      protocol: "anthropic_messages" as const,
+      model: "vision-model",
+      catalog,
+      nativePdfMaxBytes: 1024,
+    };
+    const images = Array.from({ length: 7 }, (_, index) =>
+      attachment({ kind: "image", mediaType: "image/png", bytes: 1, id: String(index) }),
+    );
+    const read = async (file: Attachment) => Buffer.from(file.id);
+    assert.deepEqual(planAttachmentDelivery(images, policy).at(-1), {
+      mode: "path",
+      reason: "image_count",
+    });
+    assert.deepEqual(
+      (await prepareAttachmentMedia(images, policy, read)).images.map((image) => image.base64),
+      ["MA==", "MQ==", "Mg==", "Mw==", "NA==", "NQ=="],
+    );
+    assert.equal(planAttachmentDelivery(images.slice(1), policy).at(-1)?.mode, "native");
+    const afterUnreadable = await prepareAttachmentMedia(images, policy, async (file) => {
+      if (file === images[0]) throw new Error("file changed");
+      return read(file);
+    });
+    assert.deepEqual(
+      afterUnreadable.images.map((image) => image.base64),
+      ["MQ==", "Mg==", "Mw==", "NA==", "NQ==", "Ng=="],
+    );
+
+    const batch = images.slice(0, 3).map((file) => ({ ...file, bytes: NATIVE_IMAGE_MAX_BYTES }));
+    assert.deepEqual(planAttachmentDelivery(batch, policy).at(-1), {
+      mode: "path",
+      reason: "batch_bytes",
+    });
+    assert.deepEqual(
+      (await prepareAttachmentMedia(batch, policy, async (file) => Buffer.alloc(file.bytes))).images
+        .length,
+      2,
+    );
+    assert.equal(planAttachmentDelivery(batch.slice(1), policy).at(-1)?.mode, "native");
+  });
+
   it("reads only supported media within limits and returns no inline bytes for an unreadable file", async () => {
     const png = attachment({ kind: "image", mediaType: "image/png", path: "/workspace/a.png" });
     const pdf = attachment({ kind: "pdf", mediaType: "application/pdf", name: "report.pdf" });

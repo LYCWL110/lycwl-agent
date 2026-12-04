@@ -57,16 +57,19 @@ function describeDelivery(delivery) {
         return "path";
     return delivery.mode === "native" ? "native" : `path (${delivery.reason})`;
 }
-function summarizeAttachments(files) {
+function summarizeAttachments(files, plan) {
     if (files.length === 0)
         return null;
+    const native = plan?.filter((delivery) => delivery.mode === "native").length;
+    const counts = native === undefined ? "" : `${native} native, ${files.length - native} path · `;
     const summary = files
-        .map(({ attachment, delivery }) => {
+        .map(({ attachment }, index) => {
         const name = attachment.name.length > 18 ? `${attachment.name.slice(0, 16)}…` : attachment.name;
-        return `${name} ${describeDelivery(delivery)}`;
+        return `${name} ${describeDelivery(plan?.[index])}`;
     })
         .join(", ");
-    return summary.length > 56 ? `${summary.slice(0, 55)}…` : summary;
+    const label = counts + summary;
+    return label.length > 56 ? `${label.slice(0, 55)}…` : label;
 }
 function fallbackAttachment(requested) {
     const name = requested.split(/[\\/]/u).at(-1) || requested;
@@ -104,6 +107,7 @@ export function App(props) {
     const [draftAttachments, setDraftAttachments] = useState([]);
     const attachmentDraftVersion = useRef(0);
     const attachedFiles = useMemo(() => draftAttachments.filter((entry) => entry.attachment !== undefined), [draftAttachments]);
+    const attachmentPlan = useMemo(() => props.planAttachments?.(attachedFiles.map((entry) => entry.attachment)), [attachedFiles, props.planAttachments]);
     const pastedImages = useMemo(() => draftAttachments.flatMap((entry) => entry.image ?? []), [draftAttachments]);
     const [imageNotice, setImageNotice] = useState(null);
     const draft = editor.value;
@@ -183,12 +187,7 @@ export function App(props) {
         if (props.onAttachPath === undefined)
             return { attachment: fallbackAttachment(requested) };
         const result = await props.onAttachPath(requested);
-        return result.ok
-            ? {
-                attachment: result.attachment,
-                ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
-            }
-            : { message: result.message };
+        return result.ok ? { attachment: result.attachment } : { message: result.message };
     }
     async function attachPath(requested) {
         const version = attachmentDraftVersion.current;
@@ -199,8 +198,26 @@ export function App(props) {
             setImageNotice(result.message);
             return;
         }
-        setDraftAttachments((current) => [...current, result]);
-        setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B · ${describeDelivery(result.delivery)}`);
+        let draftRef;
+        try {
+            draftRef = props.trackAttachment?.(result.attachment);
+        }
+        catch (error) {
+            setImageNotice(error instanceof Error ? error.message : "attachment is unavailable");
+            return;
+        }
+        setDraftAttachments((current) => [
+            ...current,
+            { ...result, ...(draftRef === undefined ? {} : { draftRef }) },
+        ]);
+        setImageNotice(`${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`);
+    }
+    function discardAttachments(entries) {
+        const refs = entries.flatMap((entry) => entry.draftRef ?? []);
+        if (refs.length > 0)
+            void props
+                .discardAttachments?.(refs)
+                .catch(() => setImageNotice("attachment cleanup failed"));
     }
     async function submit(text) {
         const trimmed = text.trim();
@@ -218,6 +235,7 @@ export function App(props) {
             const index = detach[1] === undefined ? 0 : Number(detach[1]);
             if (index === 0) {
                 attachmentDraftVersion.current += 1;
+                discardAttachments(draftAttachments);
                 setDraftAttachments([]);
                 setImageNotice("attachments cleared");
             }
@@ -229,6 +247,7 @@ export function App(props) {
                 ][index - 1];
                 if (selected !== undefined) {
                     attachmentDraftVersion.current += 1;
+                    discardAttachments([selected]);
                     setDraftAttachments((current) => current.filter((entry) => entry !== selected));
                 }
                 setImageNotice(selected === undefined ? `no attachment ${index}` : `removed attachment ${index}`);
@@ -256,19 +275,31 @@ export function App(props) {
             }
             sendText = removeMentionPaths(trimmed);
         }
-        const images = pastedImages;
-        const files = [...attachedFiles.map((draftFile) => draftFile.attachment), ...mentioned];
+        const localCommand = /^\/[a-z]+(?:\s|$)/iu.test(trimmed) && !/^\/skill(?:\s|$)/iu.test(trimmed);
+        const images = localCommand ? [] : pastedImages;
+        const files = localCommand
+            ? []
+            : [...attachedFiles.map((draftFile) => draftFile.attachment), ...mentioned];
         const block = renderAttachmentBlock(files);
         const submitted = block === null ? sendText : sendText.length === 0 ? block : `${sendText}\n\n${block}`;
         setEditor({ value: "", cursor: 0 });
-        attachmentDraftVersion.current += 1;
-        setDraftAttachments([]);
+        const submittedVersion = localCommand ? version : ++attachmentDraftVersion.current;
+        if (!localCommand)
+            setDraftAttachments([]);
         setImageNotice(null);
         setScroll(null);
-        void Promise.resolve(props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path), files.length === 0 ? undefined : files)).then((accepted) => {
-            if (accepted === false)
-                setEditor((current) => current.value === "" ? { value: text, cursor: characters(text).length } : current);
-        });
+        const accepted = await Promise.resolve()
+            .then(() => props.onSubmit(submitted, images.length === 0 ? undefined : images, files.length === 0 ? undefined : files.map((attachment) => attachment.path), files.length === 0 ? undefined : files))
+            .catch(() => false);
+        if (accepted === false) {
+            setEditor((current) => current.value === "" ? { value: text, cursor: characters(text).length } : current);
+            if (!localCommand && submittedVersion === attachmentDraftVersion.current) {
+                setDraftAttachments((current) => [...draftAttachments, ...current]);
+            }
+            else if (!localCommand) {
+                discardAttachments(draftAttachments);
+            }
+        }
     }
     useInput((input, key) => {
         if (view.localPanel != null)
@@ -321,13 +352,21 @@ export function App(props) {
                 return;
             const version = attachmentDraftVersion.current;
             void read().then((result) => {
-                if (version !== attachmentDraftVersion.current)
-                    return;
                 if (result.kind === "image") {
-                    setDraftAttachments((current) => [...current, result]);
+                    const draftRef = result.attachment === undefined
+                        ? undefined
+                        : props.trackAttachment?.(result.attachment);
+                    const entry = { ...result, ...(draftRef === undefined ? {} : { draftRef }) };
+                    if (version !== attachmentDraftVersion.current) {
+                        discardAttachments([entry]);
+                        return;
+                    }
+                    setDraftAttachments((current) => [...current, entry]);
                     setImageNotice(null);
                     return;
                 }
+                if (version !== attachmentDraftVersion.current)
+                    return;
                 if (result.kind === "too_large") {
                     setImageNotice("pasted image is too large");
                     return;
@@ -540,7 +579,7 @@ export function App(props) {
             commandRows: Math.max(1, Math.min(6, Math.floor((viewport.rows - 5) / 2))),
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
-            attachmentSummary: summarizeAttachments(attachedFiles),
+            attachmentSummary: summarizeAttachments(attachedFiles, attachmentPlan),
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -589,7 +628,7 @@ export function App(props) {
             commandRows: Math.max(1, Math.min(6, viewport.rows - 6)),
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
-            attachmentSummary: summarizeAttachments(attachedFiles),
+            attachmentSummary: summarizeAttachments(attachedFiles, attachmentPlan),
             imageNotice,
             animated: props.animated,
         }), h(Footer, {
@@ -834,19 +873,17 @@ function Composer(props) {
             : view.canSubmit
                 ? "Enter submits · / commands · Ctrl+C exits"
                 : "run is busy · Esc cancels";
-    return h(Box, { flexDirection: "column", marginTop: 1, flexShrink: 0 }, h(Box, null, h(Text, colorProps(accent), "▌ "), h(Text, colorProps(accent), view.queueingInput ? "queue" : "task"), h(Text, null, " › "), 
-    // The attachment marker sits before the input so the user sees that the next
-    // send will carry an image before typing the task.
-    props.attachedImages === 0 && props.attachedFiles === 0
+    const attachmentLabel = [
+        props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
+        props.attachedFiles === 0
+            ? null
+            : `[file ×${props.attachedFiles}${props.attachmentSummary === null ? "" : `: ${props.attachmentSummary}`}]`,
+    ]
+        .filter(Boolean)
+        .join(" ");
+    return h(Box, { flexDirection: "column", marginTop: 1, flexShrink: 0 }, attachmentLabel.length === 0
         ? null
-        : h(Text, colorProps(colorFor("secondary", capabilities)), [
-            props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
-            props.attachedFiles === 0
-                ? null
-                : `[file ×${props.attachedFiles}${props.attachmentSummary === null ? "" : `: ${props.attachmentSummary}`}]`,
-        ]
-            .filter(Boolean)
-            .join(" ") + " "), h(TextInput, {
+        : h(Text, { ...colorProps(colorFor("secondary", capabilities)), wrap: "truncate-end" }, attachmentLabel), h(Box, null, h(Text, colorProps(accent), "▌ "), h(Text, colorProps(accent), view.queueingInput ? "queue" : "task"), h(Text, null, " › "), h(TextInput, {
         value: editor.value,
         cursor: editor.cursor,
         width: Math.max(1, props.width - (view.queueingInput ? 10 : 9)),

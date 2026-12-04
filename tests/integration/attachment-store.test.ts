@@ -22,6 +22,74 @@ import {
 } from "../../src/bootstrap/attachment-store.ts";
 
 describe("attachment store", () => {
+  it("discards only the final draft reference to a locally created file", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      await writeFile(path.join(root, "original.txt"), "original");
+      const original = await store.fromPath("original.txt", "session-1");
+      assert.equal(store.trackDraft(original), undefined);
+      const upload = { name: "upload.txt", mediaType: "text/plain", base64: "YQ==" };
+      const file = await store.upload(upload, "session-1");
+      const earlierProcess = createAttachmentStore({ workspaceRoot: root });
+      assert.equal(
+        earlierProcess.trackDraft(await earlierProcess.fromPath(file.path, "session-1")),
+        undefined,
+      );
+      const first = store.trackDraft(file);
+      const second = store.trackDraft(await store.fromPath(file.path, "session-1"));
+      assert.ok(first && second && first !== second);
+      await store.discardDrafts("session-2", [second]);
+      await store.discardDrafts("session-1", [first]);
+      assert.equal(await readFile(file.path, "utf8"), "a");
+
+      const sent = await store.upload(upload, "session-1");
+      const sentRef = store.trackDraft(sent);
+      assert.ok(sentRef);
+      const submit = store.reserveSubmission([sent]);
+      assert.ok(submit);
+      await submit(true);
+      const rejected = await store.upload(upload, "session-1");
+      const rejectedRef = store.trackDraft(rejected);
+      assert.ok(rejectedRef);
+      const finishRejected = store.reserveSubmission([rejected]);
+      assert.ok(finishRejected);
+      await store.discardDrafts("session-1", [rejectedRef]);
+      assert.equal(await readFile(rejected.path, "utf8"), "a");
+      await finishRejected(false);
+      assert.equal(existsSync(rejected.path), false);
+      const restored = await store.upload(upload, "session-1");
+      const restoredRef = store.trackDraft(restored);
+      assert.ok(restoredRef);
+      store.preserveHistory("session-1", [{ ...restored }]);
+      await store.discardDrafts("session-1", [second, sentRef, restoredRef]);
+      assert.equal(existsSync(file.path), false);
+      assert.equal(await readFile(sent.path, "utf8"), "a");
+      assert.equal(await readFile(restored.path, "utf8"), "a");
+      assert.equal(await readFile(original.path, "utf8"), "original");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a replacement file intact when discarding a draft", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
+    try {
+      const store = createAttachmentStore({ workspaceRoot: root });
+      const attachment = await store.upload(
+        { name: "notes.txt", mediaType: "text/plain", base64: "YQ==" },
+        "session-1",
+      );
+      const ref = store.trackDraft(attachment);
+      assert.ok(ref);
+      await writeFile(attachment.path, "replacement");
+      await store.discardDrafts("session-1", [ref]);
+      assert.equal(await readFile(attachment.path, "utf8"), "replacement");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("references an existing workspace file without copying it", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "lycwl-attach-"));
     try {

@@ -378,12 +378,16 @@ export function createTuiController(deps) {
             atCompaction: meter.atCompaction,
         };
     }
-    async function submit(text, images, documents, attachments) {
+    async function submit(text, images, documents, attachments, onAttachmentAccepted) {
         if (closing !== null || navigation !== null || checkingSession)
             return;
         const intent = interpretComposer(view(), text, undefined, images, documents);
         draft = "";
         commandNotice = null;
+        if (attachments?.length && intent.kind !== "start_run") {
+            commandNotice = "Attachments require a new task. Finish or cancel the current run first.";
+            return false;
+        }
         if (intent.kind === "reject") {
             if (intent.reason !== "empty")
                 commandNotice = {
@@ -564,6 +568,7 @@ export function createTuiController(deps) {
                 ...(attached === undefined ? {} : { images: attached }),
                 ...(documentBlocks === undefined ? {} : { documents: documentBlocks }),
                 ...(attachments === undefined ? {} : { attachments }),
+                ...(onAttachmentAccepted === undefined ? {} : { onStarted: onAttachmentAccepted }),
             });
         activeRun = run;
         const result = await run;

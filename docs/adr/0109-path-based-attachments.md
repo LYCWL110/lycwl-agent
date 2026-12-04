@@ -32,7 +32,10 @@ still store the uploaded bytes and hand the model a real path to that copy.
   regular file, no symbolic link, size limit. The managed `.lycwl` and
   `attachments` directories are checked with `lstat`/`realpath` and must remain
   real directories inside the workspace. Removing an attachment never deletes the
-  source file; managed copies can be removed separately by path.
+  source file. Draft removal releases a per-addition reference. The store may
+  delete a copy it created in the active Session after its last draft reference
+  is released. Copies handed to submission or created by a previous process are
+  retained by this operation.
 - `read_document` reads DOCX, XLSX/XLSM, PPTX and OpenDocument archives in
   process, and lists generic `.zip` entries or reads one named entry. It is
   workspace-scoped, caps both the archive and each inflated entry, and never
@@ -69,9 +72,11 @@ knowledge. Unknown models produce `unknown`, not an automatic text-only claim,
 and PDF support is never inferred from image support. A user-owned
 `capabilities.jsonc` can override the modalities for an exact model id. Both
 front ends show, per attachment, whether the next send will use native input or
-the path fallback and why. Both front ends read native images and PDFs through
-the same bounded media preparation service. Web message requests carry paths to
-already uploaded files.
+the path fallback and why. The shared planner uses draft order, up to six
+native images, and a byte budget of 16 MiB or the configured PDF cap, whichever
+is larger. Both front ends read native images and PDFs through the same bounded
+media preparation service. Web message requests carry paths to already uploaded
+files, and the server recomputes delivery with the active model at submission.
 
 `read_pdf` accepts `renderPage` for a single page when the model declares image
 input. It uses `pdftoppm` on the checked PDF bytes and gives the model the most

@@ -7,7 +7,7 @@ import { fetchModelDetails, fetchModelList } from "../adapters/providers/model-l
 import { createConfigStore } from "../adapters/windows/config-store.js";
 import { createFileVault } from "../adapters/windows/file-credential-vault.js";
 import { createSessionCatalog } from "../adapters/windows/session-catalog.js";
-import { getAttachmentDeliveryPolicy, resolveAttachmentDelivery, } from "../domain/attachment/delivery.js";
+import { getAttachmentDeliveryPolicy, planAttachmentDelivery, } from "../domain/attachment/delivery.js";
 import { parseJsonc, toPlainValue } from "../domain/config/jsonc.js";
 import { readMcpServerEntries } from "../domain/config/mcp-edit.js";
 import { readProviderConfig } from "../domain/config/provider-config.js";
@@ -263,6 +263,7 @@ async function startSession() {
         workspaceRoot: process.cwd(),
         ...attachmentLimits,
     });
+    const attachmentSessionId = sessionId;
     startTui(createTuiController({
         ...(chosen.kind === "real" ? { memory: chosen.memory } : {}),
         workspaceRoot: process.cwd(),
@@ -442,12 +443,8 @@ async function startSession() {
                     name: `clipboard-${crypto.randomUUID()}.${extension}`,
                     mediaType: result.image.mediaType,
                     base64: result.image.base64,
-                }, sessionId);
-                return {
-                    ...result,
-                    attachment,
-                    delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
-                };
+                }, attachmentSessionId);
+                return { ...result, attachment };
             }
             catch {
                 return { kind: "unavailable" };
@@ -455,12 +452,8 @@ async function startSession() {
         },
         onAttachPath: async (requested) => {
             try {
-                const attachment = await attachmentStore.fromPath(requested, sessionId);
-                return {
-                    ok: true,
-                    attachment,
-                    delivery: resolveAttachmentDelivery({ ...deliveryPolicy, attachment }),
-                };
+                const attachment = await attachmentStore.fromPath(requested, attachmentSessionId);
+                return { ok: true, attachment };
             }
             catch (error) {
                 return {
@@ -469,9 +462,11 @@ async function startSession() {
                 };
             }
         },
-        prepareAttachments: (attachments) => {
-            return prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes);
-        },
+        planAttachments: (attachments) => planAttachmentDelivery(attachments, deliveryPolicy),
+        trackAttachment: attachmentStore.trackDraft,
+        discardAttachments: (refs) => attachmentStore.discardDrafts(attachmentSessionId, refs),
+        reserveAttachmentSubmission: attachmentStore.reserveSubmission,
+        prepareAttachments: (attachments) => prepareAttachmentMedia(attachments, deliveryPolicy, attachmentStore.readBytes),
         modeLabel: permissionMode,
         onConfigRequest: openConfig,
         sessionId,

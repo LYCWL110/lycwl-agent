@@ -45,6 +45,8 @@ const API = {
   attachments: "/api/attachments",
   attachmentsRaw: "/api/attachments/raw",
   attachmentPath: "/api/attachments/path",
+  attachmentDelivery: "/api/attachments/delivery",
+  attachmentDiscard: "/api/attachments/discard",
 };
 
 const DEFAULT_CONTEXT_WINDOW = 272000;
@@ -63,6 +65,9 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif
 const DELIVERY_REASONS = {
   supported: "模型支持原生输入",
   too_large: "超过原生附件大小上限",
+  empty: "文件为空",
+  image_count: "原生图片最多 6 张",
+  batch_bytes: "超过本批原生附件的总大小上限",
   unsupported: "模型或协议不支持",
   unknown: "模型能力未知",
   unconfigured: "尚未配置模型",
@@ -556,6 +561,7 @@ function handleEventPayload(raw) {
 
 function applySnapshot(next) {
   const previousSessionId = state.snapshot === null ? null : state.snapshot.sessionId;
+  const previousModel = state.snapshot?.modelLabel;
   state.snapshot = next;
   if (typeof next.sessionId === "string" && next.sessionId.length > 0) {
     try {
@@ -574,6 +580,8 @@ function applySnapshot(next) {
   }
 
   renderAll();
+  if (previousSessionId === next.sessionId && previousModel !== next.modelLabel)
+    void refreshAttachmentDelivery();
   handleCommandNotice();
   if (next.demo === true && !setupPromptShown) {
     setupPromptShown = true;
@@ -1577,7 +1585,9 @@ function deliveryTitle(attachment) {
 }
 
 function renderAttachChips() {
-  const key = state.attachments.map((attachment) => `${attachment.id}:${attachment.path}`).join("\u001f");
+  const key = JSON.stringify(
+    state.attachments.map(({ id, path, delivery, draftRef }) => [id, path, delivery, draftRef]),
+  );
   if (key === attachKey) return;
   attachKey = key;
   dom.attachChips.replaceChildren();
@@ -1600,23 +1610,67 @@ function renderAttachChips() {
       chip.append(thumbnail);
     } else {
       chip.append(el("span", "attach-file-name", attachment.name));
-      chip.append(
-        el("span", "attach-file-meta", `${formatBytes(attachment.bytes)}${deliveryBadge(attachment)}`),
-      );
     }
+    chip.append(
+      el(
+        "span",
+        "attach-file-meta",
+        hasThumbnail
+          ? deliveryBadge(attachment).trim().replace(/^· /u, "")
+          : `${formatBytes(attachment.bytes)}${deliveryBadge(attachment)}`,
+      ),
+    );
     const remove = el("button", "attach-remove", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `移除文件：${attachment.name}`);
     remove.addEventListener("click", (event) => {
       event.stopPropagation();
-      state.attachments = state.attachments.filter((entry) => entry !== attachment);
-      attachKey = "";
-      renderAttachChips();
-      renderComposer(state.snapshot ?? {});
+      removeDraftAttachments([attachment]);
     });
     chip.append(remove);
     dom.attachChips.append(chip);
   }
+  if (state.attachments.length > 1) {
+    const clear = el("button", "btn", "清空附件");
+    clear.type = "button";
+    clear.addEventListener("click", () => removeDraftAttachments(state.attachments));
+    dom.attachChips.append(clear);
+  }
+}
+
+function removeDraftAttachments(removed) {
+  const sessionId = state.snapshot?.sessionId;
+  const draftRefs = removed.flatMap((attachment) => attachment.draftRef ?? []);
+  state.attachments = state.attachments.filter((entry) => !removed.includes(entry));
+  if (sessionId !== undefined && draftRefs.length > 0) {
+    void postJson(API.attachmentDiscard, { sessionId, draftRefs });
+  }
+  void refreshAttachmentDelivery();
+}
+
+let attachmentDeliveryRevision = 0;
+async function refreshAttachmentDelivery() {
+  const revision = ++attachmentDeliveryRevision;
+  const { attachments, snapshot } = state;
+  const sessionId = snapshot?.sessionId;
+  for (const attachment of attachments) delete attachment.delivery;
+  if (snapshot === null) renderAttachChips();
+  else renderComposer(snapshot);
+  if (sessionId === undefined || attachments.length === 0) return;
+  const payload = await postJsonResult(API.attachmentDelivery, {
+    sessionId,
+    attachments: attachments.map(({ path }) => ({ path })),
+  });
+  if (
+    attachmentDeliveryRevision !== revision ||
+    state.snapshot?.sessionId !== sessionId ||
+    state.attachments !== attachments ||
+    !payload.ok ||
+    !Array.isArray(payload.payload?.deliveries)
+  ) return;
+  const deliveries = new Map(payload.payload.deliveries.map(({ path, delivery }) => [path, delivery]));
+  for (const attachment of attachments) attachment.delivery = deliveries.get(attachment.path);
+  renderAttachChips();
 }
 
 function formatBytes(bytes) {
@@ -1688,7 +1742,8 @@ async function handleSend() {
     return;
   }
 
-  const attachments = state.attachments.map((attachment) => ({ path: attachment.path }));
+  const submittedAttachments = state.attachments;
+  const attachments = submittedAttachments.map((attachment) => ({ path: attachment.path }));
   state.sending = true;
   if (snapshot !== null) renderComposer(snapshot);
 
@@ -1700,13 +1755,12 @@ async function handleSend() {
     if (snapshot !== null) renderComposer(snapshot);
     return;
   }
+  if (snapshot?.sessionId !== state.snapshot?.sessionId) return;
 
   dom.composerInput.value = "";
-  state.attachments = [];
-  attachKey = "";
+  state.attachments = state.attachments.filter((entry) => !submittedAttachments.includes(entry));
   autoGrowComposer();
-  renderAttachChips();
-  if (snapshot !== null) renderComposer(snapshot);
+  void refreshAttachmentDelivery();
   pendingScroll = true;
   dom.composerInput.focus();
 }
@@ -1744,15 +1798,14 @@ async function addFiles(fileList) {
     if (state.snapshot?.sessionId !== sessionId) return;
     if (payload !== null) rememberAttachment(payload);
   }
-  attachKey = "";
-  renderAttachChips();
-  if (state.snapshot !== null) renderComposer(state.snapshot);
+  void refreshAttachmentDelivery();
 }
 
 function rememberAttachment(payload) {
   const attachment = { ...payload.attachment };
   if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
-  state.attachments.push(attachment);
+  if (payload.draftRef !== undefined) attachment.draftRef = payload.draftRef;
+  state.attachments = [...state.attachments, attachment];
 }
 
 async function uploadRawAttachment(file) {
@@ -1812,11 +1865,13 @@ function openPathAttachmentModal() {
         return;
       }
       button.disabled = true;
+      const sessionId = state.snapshot?.sessionId;
       status.textContent = "正在校验路径…";
       status.dataset.error = "false";
       const payload = await postJson(API.attachmentPath, {
         path: requested,
         copy: copy.checked,
+        sessionId,
       });
       if (payload === null) {
         status.textContent = "路径校验失败，请查看提示。";
@@ -1824,11 +1879,10 @@ function openPathAttachmentModal() {
         button.disabled = false;
         return;
       }
+      if (state.snapshot?.sessionId !== sessionId) return;
       rememberAttachment(payload);
-      attachKey = "";
       closeModal();
-      renderAttachChips();
-      if (state.snapshot !== null) renderComposer(state.snapshot);
+      void refreshAttachmentDelivery();
     };
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -2351,12 +2405,7 @@ function buildSettingsModal(body, config) {
     if (payload !== null) {
       key.value = "";
       closeModal();
-      // Delivery hints were computed under the previous model; drop them rather
-      // than show a policy that no longer applies.
-      for (const attachment of state.attachments) delete attachment.delivery;
-      attachKey = "";
-      renderAttachChips();
-      if (state.snapshot !== null) renderComposer(state.snapshot);
+      void refreshAttachmentDelivery();
       showToast("配置已保存，模型已切换。", "info");
     }
     save.disabled = false;

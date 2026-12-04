@@ -30,7 +30,7 @@ it("removes only the selected Web attachment from the outgoing body, even with i
     const API = { message: "/api/message", attachments: "/api/attachments" };
     const IMAGE_TYPES = new Set(["image/png"]), MAX_FILE_BYTES = 16;
     let attachKey = "", pendingScroll = false;
-    const renderComposer = () => {}, deliveryTitle = () => "", autoGrowComposer = () => {};
+    const renderComposer = () => {}, deliveryTitle = () => "", deliveryBadge = () => "", autoGrowComposer = () => {};
     const el = () => ({ children: [], append(item) { this.children.push(item); },
       replaceChildren() { this.children = []; }, setAttribute() {},
       addEventListener(_event, cb) { this.click = cb; } });
@@ -41,7 +41,7 @@ it("removes only the selected Web attachment from the outgoing body, even with i
         mediaType: "image/png", bytes: 1,
       }));
       renderAttachChips();
-      const removeFirst = () => dom.attachChips.children[0].children[1].click({ stopPropagation() {} });
+      const removeFirst = () => dom.attachChips.children[0].children.at(-1).click({ stopPropagation() {} });
       removeFirst();
       if (removeAll) removeFirst();
       dom.composerInput.value = "continue";

@@ -20,8 +20,8 @@ import {
   supportsNativeInput,
 } from "../domain/attachment/capabilities.ts";
 import {
-  type AttachmentDelivery,
   getAttachmentDeliveryPolicy,
+  planAttachmentDelivery,
   resolveAttachmentDelivery,
 } from "../domain/attachment/delivery.ts";
 import { DEFAULT_NATIVE_PDF_MAX_BYTES } from "../domain/attachment/limits.ts";
@@ -159,6 +159,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     ["/api/attachments", handleAttachmentUpload],
     ["/api/attachments/raw", handleAttachmentRawUpload],
     ["/api/attachments/path", handleAttachmentPath],
+    ["/api/attachments/delivery", handleAttachmentDelivery],
+    ["/api/attachments/discard", handleAttachmentDiscard],
   ]);
   /** While a switch runs, the live controller is being replaced: no commands. */
   const mutatingPaths: ReadonlySet<string> = new Set([
@@ -169,6 +171,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     "/api/cancel",
     "/api/session/rename",
     "/api/session/delete",
+    "/api/attachments/delivery",
+    "/api/attachments/discard",
   ]);
 
   async function closeServer(): Promise<void> {
@@ -209,34 +213,27 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     return toWebState({ session, view, sessionList, switching });
   }
 
-  /**
-   * Attach-time delivery label for the chip. A later model switch can change the
-   * actual policy, so this is a hint about the configuration in force now.
-   */
-  async function describeAttachmentDelivery(
-    attachment: WebAttachment,
-  ): Promise<AttachmentDelivery | undefined> {
-    if (options.configuration === undefined) return undefined;
-    try {
-      const configuration = await options.configuration.read();
-      if (
-        !configuration.configured ||
-        configuration.protocol === null ||
-        configuration.model === null
-      )
-        return undefined;
-      return resolveAttachmentDelivery({
-        attachment,
-        ...getAttachmentDeliveryPolicy(
-          configuration,
-          options.capabilities ?? new Map(),
-          options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
-          options.attachmentProviderPolicies,
-        ),
-      });
-    } catch {
-      return undefined;
-    }
+  async function attachmentPolicy() {
+    const configuration = await options.configuration?.read();
+    return getAttachmentDeliveryPolicy(
+      configuration?.configured === true ? configuration : null,
+      options.capabilities ?? new Map(),
+      options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
+      options.attachmentProviderPolicies,
+    );
+  }
+
+  async function sendAttached(response: ServerResponse, attachment: WebAttachment): Promise<void> {
+    const draftRef = options.attachments?.trackDraft?.(attachment);
+    const policy = await attachmentPolicy().catch(() => undefined);
+    const delivery =
+      policy?.model == null ? undefined : resolveAttachmentDelivery({ ...policy, attachment });
+    sendJson(response, 200, {
+      ok: true,
+      attachment,
+      ...(delivery === undefined ? {} : { delivery }),
+      ...(draftRef === undefined ? {} : { draftRef }),
+    });
   }
 
   async function handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -464,12 +461,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         body.value,
         options.host.current().sessionId,
       );
-      const delivery = await describeAttachmentDelivery(attachment);
-      sendJson(response, 200, {
-        ok: true,
-        attachment,
-        ...(delivery === undefined ? {} : { delivery }),
-      });
+      await sendAttached(response, attachment);
     } catch (error) {
       sendAttachmentFailure(response, error);
     }
@@ -507,12 +499,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
           { name, mediaType, stream: request },
           options.host.current().sessionId,
         );
-        const delivery = await describeAttachmentDelivery(attachment);
-        sendJson(response, 200, {
-          ok: true,
-          attachment,
-          ...(delivery === undefined ? {} : { delivery }),
-        });
+        await sendAttached(response, attachment);
       } catch (error) {
         // Stop reading once the writer refused the stream so the response can be
         // written; the connection is not reused after an early rejection.
@@ -543,12 +530,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
         },
         options.host.current().sessionId,
       );
-      const delivery = await describeAttachmentDelivery(attachment);
-      sendJson(response, 200, {
-        ok: true,
-        attachment,
-        ...(delivery === undefined ? {} : { delivery }),
-      });
+      await sendAttached(response, attachment);
     } catch (error) {
       sendAttachmentFailure(response, error);
     }
@@ -562,12 +544,17 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       sendFailure(response, 501, "unsupported", "attachments are unavailable");
       return;
     }
+    const sessionId = options.host.current().sessionId;
     const body = await readJsonBody(request);
     if (!body.ok) {
       sendFailure(response, body.status, body.code, body.message);
       return;
     }
     const record = asRecord(body.value);
+    if (record?.["sessionId"] !== undefined && record["sessionId"] !== sessionId) {
+      sendFailure(response, 409, "conflict", "the draft belongs to a different session");
+      return;
+    }
     const requested = record?.["path"];
     if (typeof requested !== "string" || requested.length === 0) {
       sendFailure(response, 400, "bad_request", "path is required");
@@ -583,31 +570,63 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       let attachment: WebAttachment;
       if (copy && importCopy !== undefined) {
         try {
-          attachment = await options.attachments.fromPath(
-            requested,
-            options.host.current().sessionId,
-          );
+          attachment = await options.attachments.fromPath(requested, sessionId);
         } catch (error) {
           // `copy` only widens the policy for outside paths; a symlink or a
           // directory inside the workspace must keep the stricter rejection.
           if ((error as { code?: unknown }).code !== "outside_workspace") throw error;
-          attachment = await importCopy(requested, options.host.current().sessionId);
+          attachment = await importCopy(requested, sessionId);
         }
       } else {
-        attachment = await options.attachments.fromPath(
-          requested,
-          options.host.current().sessionId,
-        );
+        attachment = await options.attachments.fromPath(requested, sessionId);
       }
-      const delivery = await describeAttachmentDelivery(attachment);
+      await sendAttached(response, attachment);
+    } catch (error) {
+      sendAttachmentFailure(response, error);
+    }
+  }
+
+  async function handleAttachmentDelivery(request: IncomingMessage, response: ServerResponse) {
+    const service = options.attachments;
+    const session = options.host.current();
+    const body = await readJsonBody(request);
+    if (!body.ok) return sendFailure(response, body.status, body.code, body.message);
+    const record = asRecord(body.value);
+    if (record?.["sessionId"] !== session.sessionId)
+      return sendFailure(response, 409, "conflict", "the draft belongs to a different session");
+    if (service === undefined)
+      return sendFailure(response, 501, "unsupported", "attachments are unavailable");
+    const refs = parseAttachmentRefs(record["attachments"]);
+    if (!refs.ok) return sendFailure(response, 400, "bad_request", refs.message);
+    try {
+      const policy = await attachmentPolicy();
+      const attachments: WebAttachment[] = [];
+      for (const requested of refs.paths)
+        attachments.push(await service.fromPath(requested, session.sessionId));
       sendJson(response, 200, {
         ok: true,
-        attachment,
-        ...(delivery === undefined ? {} : { delivery }),
+        deliveries: planAttachmentDelivery(attachments, policy).map((delivery, index) => ({
+          path: refs.paths[index],
+          delivery,
+        })),
       });
     } catch (error) {
       sendAttachmentFailure(response, error);
     }
+  }
+
+  async function handleAttachmentDiscard(request: IncomingMessage, response: ServerResponse) {
+    const session = options.host.current();
+    const body = await readJsonBody(request);
+    if (!body.ok) return sendFailure(response, body.status, body.code, body.message);
+    const record = asRecord(body.value);
+    if (record?.["sessionId"] !== session.sessionId || options.host.current() !== session)
+      return sendFailure(response, 409, "conflict", "the draft belongs to a different session");
+    const refs: unknown = record["draftRefs"];
+    if (!Array.isArray(refs) || !refs.every((ref) => typeof ref === "string"))
+      return sendFailure(response, 400, "bad_request", "draftRefs must be an array of strings");
+    await options.attachments?.discardDrafts?.(session.sessionId, refs);
+    sendJson(response, 200, { ok: true });
   }
 
   async function handleEvents(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -714,14 +733,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       sendFailure(response, 400, "bad_request", attachmentRefs.message);
       return;
     }
-    const configuration =
-      options.configuration === undefined ? null : await options.configuration.read();
-    const policy = getAttachmentDeliveryPolicy(
-      configuration?.configured === true ? configuration : null,
-      options.capabilities ?? new Map(),
-      options.nativePdfMaxBytes ?? DEFAULT_NATIVE_PDF_MAX_BYTES,
-      options.attachmentProviderPolicies,
-    );
+    const policy = await attachmentPolicy();
     const { protocol, model, catalog, providerModels } = policy;
     let finalText = text;
     const resolved: WebAttachment[] = [];
@@ -762,26 +774,55 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       );
       return;
     }
-    const media =
-      options.attachments === undefined
-        ? undefined
-        : await prepareAttachmentMedia(resolved, policy, options.attachments.readBytes);
-    if (options.host.isSwitching() || options.host.current().controller !== session.controller) {
-      sendFailure(response, 409, "conflict", "session changed while preparing the message");
-      return;
+    const finish =
+      resolved.length === 0 ? undefined : options.attachments?.reserveSubmission?.(resolved);
+    if (finish === null)
+      return sendFailure(response, 409, "conflict", "an attachment was removed from the draft");
+    try {
+      const media =
+        options.attachments === undefined
+          ? undefined
+          : await prepareAttachmentMedia(resolved, policy, options.attachments.readBytes);
+      if (options.host.isSwitching() || options.host.current().controller !== session.controller)
+        return sendFailure(
+          response,
+          409,
+          "conflict",
+          "session changed while preparing the message",
+        );
+      const started = resolved.length === 0 ? undefined : Promise.withResolvers<boolean>();
+      const run = session.controller.submit(
+        finalText,
+        media?.images.length ? media.images : inlineImages,
+        media?.documents.length ? media.documents : undefined,
+        resolved.length === 0 ? undefined : resolved,
+        started === undefined
+          ? undefined
+          : () => {
+              void finish?.(true);
+              started.resolve(true);
+            },
+      );
+      // Runs continue through SSE. Attachments are acknowledged as soon as their
+      // references are stored, even when the Run still needs a user decision.
+      void run.then(
+        () => started?.resolve(false),
+        (error: unknown) => {
+          log(`web run failed: ${describeError(error)}`);
+          started?.resolve(false);
+        },
+      );
+      if (started !== undefined && !(await started.promise))
+        return sendFailure(
+          response,
+          409,
+          "conflict",
+          "attachments could not be submitted as a new task",
+        );
+      sendJson(response, 202, { ok: true });
+    } finally {
+      await finish?.(false);
     }
-    const run = session.controller.submit(
-      finalText,
-      media?.images.length ? media.images : inlineImages,
-      media?.documents.length ? media.documents : undefined,
-      resolved.length === 0 ? undefined : resolved,
-    );
-    // The Run outlives this request: its progress is delivered by SSE, exactly
-    // like the terminal's composer, so the response must not wait for the result.
-    void run.catch((error: unknown) => {
-      log(`web run failed: ${describeError(error)}`);
-    });
-    sendJson(response, 202, { ok: true });
   }
 
   async function handleApproval(request: IncomingMessage, response: ServerResponse): Promise<void> {

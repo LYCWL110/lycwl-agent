@@ -890,6 +890,7 @@ export class RuntimeCoordinator {
       images?: readonly ProviderImage[];
       documents?: readonly ProviderDocument[];
       attachments?: readonly Attachment[];
+      onStarted?: () => void;
     }> = {},
   ): Promise<CoordinatorResult> {
     if (this.#closing !== null) return Promise.reject(new Error("session_closed"));
@@ -912,6 +913,7 @@ export class RuntimeCoordinator {
       images?: readonly ProviderImage[];
       documents?: readonly ProviderDocument[];
       attachments?: readonly Attachment[];
+      onStarted?: () => void;
     }>,
   ): Promise<CoordinatorResult> {
     const projectContext = this.#deps.projectContext;
@@ -1009,6 +1011,7 @@ export class RuntimeCoordinator {
           ? {}
           : { attachments: options.attachments }),
       });
+      options.onStarted?.();
       const binding = this.#deps.runBinding;
       if (binding !== undefined) {
         await this.#record(context, "run_model_binding", {

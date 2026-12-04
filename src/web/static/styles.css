@@ -1613,6 +1613,14 @@ body.sidebar-collapsed .sidebar-toggle {
   display: block;
 }
 
+.attach-chip .attach-file-meta {
+  position: absolute;
+  inset: auto 0 0;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: center;
+}
+
 .attach-file {
   display: flex;
   align-items: center;

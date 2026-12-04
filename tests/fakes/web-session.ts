@@ -126,9 +126,11 @@ export function createFakeController(options: FakeControllerOptions = {}): FakeC
 
   const controller: TuiController = {
     view: () => view,
-    submit: async (text, images) => {
+    submit: async (text, images, _documents, _attachments, onAttachmentAccepted) => {
       calls.submit.push(images === undefined ? { text } : { text, images });
-      return options.onSubmit === undefined ? undefined : options.onSubmit(text, images, handle);
+      const result = await options.onSubmit?.(text, images, handle);
+      if (result !== false) onAttachmentAccepted?.();
+      return result;
     },
     approve: async () => {
       calls.approve += 1;

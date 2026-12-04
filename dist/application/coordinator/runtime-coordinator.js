@@ -494,6 +494,7 @@ export class RuntimeCoordinator {
                     ? {}
                     : { attachments: options.attachments }),
             });
+            options.onStarted?.();
             const binding = this.#deps.runBinding;
             if (binding !== undefined) {
                 await this.#record(context, "run_model_binding", {

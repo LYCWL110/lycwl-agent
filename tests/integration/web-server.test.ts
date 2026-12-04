@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1093,6 +1093,138 @@ describe("web server: configuration and model discovery", () => {
         capabilities: new Map([["vision-model", new Set(["image"] as const)]]),
       },
     );
+  });
+
+  it("replans the last image after removing a preceding attachment", async () => {
+    const attachments = Array.from({ length: 7 }, (_, index) => ({
+      path: `/workspace/${index}.png`,
+    }));
+    await withFixture(
+      async ({ baseUrl, controller }) => {
+        const draft = { sessionId: "session-current", attachments };
+        const preview = await request(baseUrl, "POST", "/api/attachments/delivery", {
+          payload: draft,
+        });
+        assert.deepEqual(expectOk(preview, "delivery")["deliveries"], [
+          ...attachments
+            .slice(0, 6)
+            .map(({ path }) => ({ path, delivery: { mode: "native", reason: "supported" } })),
+          { path: attachments[6]?.path, delivery: { mode: "path", reason: "image_count" } },
+        ]);
+        const reducedDraft = { ...draft, attachments: attachments.slice(1) };
+        const reduced = await request(baseUrl, "POST", "/api/attachments/delivery", {
+          payload: reducedDraft,
+        });
+        assert.deepEqual(
+          expectOk(reduced, "reduced delivery")["deliveries"],
+          reducedDraft.attachments.map(({ path }) => ({
+            path,
+            delivery: { mode: "native", reason: "supported" },
+          })),
+        );
+        const sent = await request(baseUrl, "POST", "/api/message", {
+          payload: { ...reducedDraft, text: "inspect" },
+        });
+        assert.equal(sent.status, 202);
+        assert.equal(controller.calls.submit[0]?.images?.length, 6);
+      },
+      {
+        attachments: fakeAttachments({
+          fromPath: async (requested) => ({
+            id: requested,
+            name: path.basename(requested),
+            path: requested,
+            mediaType: "image/png",
+            bytes: 1,
+            kind: "image",
+          }),
+          readBytes: async () => Buffer.from("A"),
+        }),
+        configuration: fakeConfiguration({
+          read: async () => ({
+            ...DEFAULT_CONFIGURATION,
+            configured: true,
+            protocol: "anthropic_messages",
+            model: "vision",
+          }),
+        }),
+        capabilities: new Map([["vision", new Set(["image"] as const)]]),
+      },
+    );
+  });
+
+  it("keeps shared draft copies and protects a message while its media is being read", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lycwl-web-drafts-"));
+    const store = createAttachmentStore({ workspaceRoot: root });
+    const reading = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    try {
+      await withFixture(
+        async ({ baseUrl, controller }) => {
+          const sessionId = "session-current";
+          const discard = (draftRefs: unknown[]) =>
+            request(baseUrl, "POST", "/api/attachments/discard", {
+              payload: { sessionId, draftRefs },
+            });
+          const add = async (name: string) => {
+            const result = await request(baseUrl, "POST", "/api/attachments", {
+              payload: { name, mediaType: "image/png", base64: "YQ==" },
+            });
+            const body = expectOk(result, "upload");
+            const file = asRecord(body["attachment"], "attachment")["path"];
+            assert.equal(typeof body["draftRef"], "string");
+            assert.equal(typeof file, "string");
+            return { file: String(file), ref: body["draftRef"] };
+          };
+          const uploaded = await add("image.png");
+          const duplicate = expectOk(
+            await request(baseUrl, "POST", "/api/attachments/path", {
+              payload: { sessionId, path: uploaded.file },
+            }),
+            "attach copy",
+          );
+          expectOk(await discard([uploaded.ref]), "discard first reference");
+          assert.equal(await readFile(uploaded.file, "utf8"), "a");
+          const extras = await Promise.all([add("one.png"), add("two.png")]);
+          expectOk(await discard(extras.map((file) => file.ref)), "clear draft");
+          for (const extra of extras)
+            await assert.rejects(readFile(extra.file), { code: "ENOENT" });
+
+          const sending = request(baseUrl, "POST", "/api/message", {
+            payload: { sessionId, text: "inspect", attachments: [{ path: uploaded.file }] },
+          });
+          await reading.promise;
+          const removing = discard([duplicate["draftRef"]]);
+          resume.resolve();
+          assert.equal((await sending).status, 202);
+          expectOk(await removing, "discard after send");
+          assert.equal(controller.calls.submit[0]?.images?.length, 1);
+          assert.equal(await readFile(uploaded.file, "utf8"), "a");
+        },
+        {
+          attachments: {
+            ...store,
+            readBytes: async (...args) => {
+              reading.resolve();
+              await resume.promise;
+              return store.readBytes(...args);
+            },
+          },
+          configuration: fakeConfiguration({
+            read: async () => ({
+              ...DEFAULT_CONFIGURATION,
+              configured: true,
+              protocol: "anthropic_messages",
+              model: "vision",
+            }),
+          }),
+          capabilities: new Map([["vision", new Set(["image"] as const)]]),
+        },
+      );
+    } finally {
+      resume.resolve();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("maps an unsupported model list to a readable error", async () => {
