@@ -25,7 +25,9 @@ still store the uploaded bytes and hand the model a real path to that copy.
   retain a path; if the current model lacks image input, only that path is sent.
 - A terminal drop arrives as a paste; one path per line, shell-quoted paths and
   `file:` URIs are attached automatically through the same validator. Several
-  dropped files are handled in one paste; folders become path blocks.
+  dropped files are handled in one paste; folders become inline `[name/]`
+  blocks that expand to quoted paths on send and are removed as a unit by
+  Backspace.
 - Pasted text longer than 10 lines or 800 characters folds to a
   `[pasted N line(s)]` placeholder and is restored when the message is sent.
   `Ctrl+V` reads clipboard files and plain text as well as images; copied files

@@ -176,6 +176,48 @@ describe("clipboard attachment removal", () => {
     }
   });
 
+  it("inserts a folder as an inline block and expands it on send", async () => {
+    const submissions: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        capabilities: MONO,
+        viewport: { columns: 100, rows: 24 },
+        onAttachPath: async () => ({
+          ok: true as const,
+          attachment: {
+            id: "folder-1",
+            name: "docs",
+            path: "/workspace/docs",
+            mediaType: "inode/directory",
+            bytes: 0,
+            kind: "folder" as const,
+          },
+        }),
+        onSubmit: (text) => {
+          submissions.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "/attach docs");
+      await press(instance.stdin, "\r");
+      expect(instance.lastFrame()).toContain("[docs/]");
+      await press(instance.stdin, "\u007f");
+      expect(instance.lastFrame()).not.toContain("[docs/]");
+
+      await press(instance.stdin, "/attach docs");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "inspect");
+      await press(instance.stdin, "\r");
+      expect(submissions[0]).toContain("/workspace/docs");
+      expect(submissions[0]).not.toContain("[docs/]");
+    } finally {
+      instance.unmount();
+    }
+  });
+
   it("attaches files read from the clipboard and pastes clipboard text", async () => {
     let mode: "files" | "text" = "files";
     const submissions: { text: string; paths?: readonly string[] }[] = [];

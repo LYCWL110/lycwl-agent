@@ -30,6 +30,7 @@ import {
   expandPastedBlocks,
   type PastedBlock,
   pasteLabel,
+  quoteShellPath,
   shouldFoldPaste,
 } from "./paste-blocks.ts";
 import { SessionList } from "./session-list.ts";
@@ -317,14 +318,34 @@ export function App(props: AppProps): ReactElement {
     return result.ok ? { attachment: result.attachment } : { message: result.message };
   }
 
+  function insertInlineBlock(label: string, text: string): void {
+    const block: PastedBlock = { label, text };
+    setPastedBlocks((current) => [...current, block]);
+    setEditor((current) => editText(current, label, {}));
+  }
+
   function insertPastedText(text: string): void {
     if (!shouldFoldPaste(text)) {
       setEditor((current) => editText(current, text, {}));
       return;
     }
-    const block: PastedBlock = { label: pasteLabel(text), text };
-    setPastedBlocks((current) => [...current, block]);
-    setEditor((current) => editText(current, block.label, {}));
+    insertInlineBlock(pasteLabel(text), text);
+  }
+
+  function removeInlineBlockAtCursor(backspace: boolean): boolean {
+    const parts = characters(editor.value);
+    const cursor = Math.min(editor.cursor, parts.length);
+    for (const [index, block] of pastedBlocks.entries()) {
+      const label = characters(block.label);
+      const start = backspace ? cursor - label.length : cursor;
+      if (start < 0 || start + label.length > parts.length) continue;
+      if (parts.slice(start, start + label.length).join("") !== block.label) continue;
+      parts.splice(start, label.length);
+      setEditor({ value: parts.join(""), cursor: start });
+      setPastedBlocks((current) => current.filter((_, position) => position !== index));
+      return true;
+    }
+    return false;
   }
 
   async function attachPath(requested: string): Promise<void> {
@@ -333,6 +354,14 @@ export function App(props: AppProps): ReactElement {
     if (version !== attachmentDraftVersion.current) return;
     if ("message" in result) {
       setImageNotice(result.message);
+      return;
+    }
+    if (result.attachment.kind === "folder") {
+      insertInlineBlock(
+        `[${result.attachment.name || result.attachment.path}/]`,
+        quoteShellPath(result.attachment.path),
+      );
+      setImageNotice(`folder ${result.attachment.name}`);
       return;
     }
     let draftRef: string | undefined;
@@ -622,6 +651,11 @@ export function App(props: AppProps): ReactElement {
       if (text.length === 0 && draftAttachments.length === 0) return;
       if (view.pendingQuestion !== null) props.onAnswer(text);
       else void submit(text);
+      return;
+    }
+    if ((key.backspace || key.delete) && removeInlineBlockAtCursor(key.backspace === true)) {
+      setCommandIndex(0);
+      setDismissedCommands(false);
       return;
     }
     setCommandIndex(0);

@@ -21,6 +21,13 @@ export function pasteLabel(text: string): string {
   return `[pasted ${pasteLineCount(text)} line(s)]`;
 }
 
+/** Quote a path for the message text, matching Miyu's shell-style blocks. */
+export function quoteShellPath(path: string): string {
+  return path.includes(" ") || path.includes("'") || path.includes('"')
+    ? `'${path.replaceAll("'", "'\\''")}'`
+    : path;
+}
+
 export function expandPastedBlocks(text: string, blocks: readonly PastedBlock[]): string {
   if (blocks.length === 0) return text;
   let out = "";

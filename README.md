@@ -91,7 +91,8 @@ Both front ends accept local files as task attachments:
   attachments, images are stored as managed copies so a path fallback exists,
   and long pasted text folds to a `[pasted N line(s)]` block that expands on
   send. Dragging several files or folders at once is supported; folders become
-  path blocks. A message over 1 MiB is stored as a text attachment. If the
+  inline `[name/]` blocks that expand to their quoted path on send. A message
+  over 1 MiB is stored as a text attachment. If the
   current model has no native image input, images are not sent inline and the
   path is used instead.
   Each attachment shows whether the next send will use native input or the path

@@ -10,6 +10,12 @@ export function shouldFoldPaste(text) {
 export function pasteLabel(text) {
     return `[pasted ${pasteLineCount(text)} line(s)]`;
 }
+/** Quote a path for the message text, matching Miyu's shell-style blocks. */
+export function quoteShellPath(path) {
+    return path.includes(" ") || path.includes("'") || path.includes('"')
+        ? `'${path.replaceAll("'", "'\\''")}'`
+        : path;
+}
 export function expandPastedBlocks(text, blocks) {
     if (blocks.length === 0)
         return text;

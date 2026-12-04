@@ -11,7 +11,7 @@ import { LocalPanel } from "./local-panel.js";
 import { McpPanel } from "./mcp-panel.js";
 import { MemoryPanel } from "./memory-panel.js";
 import { colorFor, detectCapabilities } from "./palette.js";
-import { expandPastedBlocks, pasteLabel, shouldFoldPaste, } from "./paste-blocks.js";
+import { expandPastedBlocks, pasteLabel, quoteShellPath, shouldFoldPaste, } from "./paste-blocks.js";
 import { SessionList } from "./session-list.js";
 import { useTerminalWheel } from "./terminal-wheel.js";
 import { characters, editText } from "./text-edit.js";
@@ -191,14 +191,34 @@ export function App(props) {
         const result = await props.onAttachPath(requested);
         return result.ok ? { attachment: result.attachment } : { message: result.message };
     }
+    function insertInlineBlock(label, text) {
+        const block = { label, text };
+        setPastedBlocks((current) => [...current, block]);
+        setEditor((current) => editText(current, label, {}));
+    }
     function insertPastedText(text) {
         if (!shouldFoldPaste(text)) {
             setEditor((current) => editText(current, text, {}));
             return;
         }
-        const block = { label: pasteLabel(text), text };
-        setPastedBlocks((current) => [...current, block]);
-        setEditor((current) => editText(current, block.label, {}));
+        insertInlineBlock(pasteLabel(text), text);
+    }
+    function removeInlineBlockAtCursor(backspace) {
+        const parts = characters(editor.value);
+        const cursor = Math.min(editor.cursor, parts.length);
+        for (const [index, block] of pastedBlocks.entries()) {
+            const label = characters(block.label);
+            const start = backspace ? cursor - label.length : cursor;
+            if (start < 0 || start + label.length > parts.length)
+                continue;
+            if (parts.slice(start, start + label.length).join("") !== block.label)
+                continue;
+            parts.splice(start, label.length);
+            setEditor({ value: parts.join(""), cursor: start });
+            setPastedBlocks((current) => current.filter((_, position) => position !== index));
+            return true;
+        }
+        return false;
     }
     async function attachPath(requested) {
         const version = attachmentDraftVersion.current;
@@ -207,6 +227,11 @@ export function App(props) {
             return;
         if ("message" in result) {
             setImageNotice(result.message);
+            return;
+        }
+        if (result.attachment.kind === "folder") {
+            insertInlineBlock(`[${result.attachment.name || result.attachment.path}/]`, quoteShellPath(result.attachment.path));
+            setImageNotice(`folder ${result.attachment.name}`);
             return;
         }
         let draftRef;
@@ -494,6 +519,11 @@ export function App(props) {
                 props.onAnswer(text);
             else
                 void submit(text);
+            return;
+        }
+        if ((key.backspace || key.delete) && removeInlineBlockAtCursor(key.backspace === true)) {
+            setCommandIndex(0);
+            setDismissedCommands(false);
             return;
         }
         setCommandIndex(0);
