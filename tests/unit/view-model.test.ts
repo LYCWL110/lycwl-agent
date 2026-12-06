@@ -124,6 +124,7 @@ describe("transcript derivation", () => {
     ]);
     const state = view({ events });
     assert.equal(state.transcript[0]?.kind, "user");
+    assert.equal(state.transcript[0]?.text, "read the report");
     assert.equal(state.transcript[0]?.attachments?.[0]?.name, "report.pdf");
   });
 

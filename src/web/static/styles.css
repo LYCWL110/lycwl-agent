@@ -854,6 +854,10 @@ body.sidebar-collapsed .sidebar-toggle {
   max-width: 78%;
 }
 
+.user-bubble[hidden] {
+  display: none;
+}
+
 .user-bubble {
   padding: 10px 14px;
   border-radius: 16px 16px 6px 16px;

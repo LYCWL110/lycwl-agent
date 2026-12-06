@@ -1343,6 +1343,7 @@ function transcriptItemSignature(item) {
     entry.kind,
     entry.status ?? null,
     entry.text ?? "",
+    entry.attachments ?? null,
     entry.tool ?? null,
     item.streaming === true,
   ]);
@@ -1418,7 +1419,9 @@ function updateTranscriptNode(node, entry, streaming) {
       bubble = el("div", "user-bubble");
       node.append(bubble);
     }
-    bubble.textContent = String(entry.text ?? "");
+    const text = String(entry.text ?? "");
+    bubble.textContent = text;
+    bubble.hidden = text.length === 0;
     let attachments = node.querySelector(".msg-attachments");
     const files = Array.isArray(entry.attachments) ? entry.attachments : [];
     if (files.length > 0) {

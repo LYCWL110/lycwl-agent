@@ -3,7 +3,10 @@ import type {
   PendingDisclosureView,
   PendingQuestionView,
 } from "../application/coordinator/runtime-coordinator.ts";
-import type { Attachment } from "../domain/attachment/attachment.ts";
+import {
+  type Attachment,
+  userTextWithoutAttachmentBlock,
+} from "../domain/attachment/attachment.ts";
 import { isSessionId } from "../domain/identity/session-id.ts";
 import type { MemoryEntry, MemoryType } from "../domain/memory/memory.ts";
 import type { TodoList } from "../domain/planning/todo.ts";
@@ -396,7 +399,7 @@ function buildTranscript(events: readonly InternalEvent[]): readonly TranscriptE
         entries.push({
           id: event.eventId,
           kind: "user",
-          text: payload.input,
+          text: userTextWithoutAttachmentBlock(payload.input, payload.attachments ?? []),
           status: null,
           ...(payload.attachments === undefined || payload.attachments.length === 0
             ? {}

@@ -103,6 +103,27 @@ export function renderAttachmentBlock(attachments: readonly Attachment[]): strin
   return renderAttachmentPaths(attachments.map((attachment) => attachment.path));
 }
 
+/**
+ * Remove the generated `[attached files]` block from a user-visible turn.
+ *
+ * The full input is still what the model receives and what the event log keeps.
+ * Presentation strips only a trailing block that contains every recorded path,
+ * so a user who typed the same words by hand is left alone.
+ */
+export function userTextWithoutAttachmentBlock(
+  text: string,
+  attachments: readonly Pick<Attachment, "path">[],
+): string {
+  if (attachments.length === 0) return text;
+  const marker = "[attached files]\nThese are local paths";
+  const index = text.lastIndexOf(marker);
+  if (index < 0) return text;
+  const suffix = text.slice(index);
+  if (!attachments.every((attachment) => suffix.includes(JSON.stringify(attachment.path))))
+    return text;
+  return text.slice(0, index).replace(/\s+$/u, "");
+}
+
 /** Same block for callers that only hold paths, such as the TUI draft. */
 export function renderAttachmentPaths(paths: readonly string[]): string | null {
   if (paths.length === 0) return null;

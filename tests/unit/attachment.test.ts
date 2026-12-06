@@ -7,6 +7,7 @@ import {
   mediaTypeOf,
   renderAttachmentBlock,
   renderAttachmentPaths,
+  userTextWithoutAttachmentBlock,
 } from "../../src/domain/attachment/attachment.ts";
 
 function attachment(overrides: Partial<Attachment> = {}): Attachment {
@@ -38,6 +39,17 @@ describe("attachment references", () => {
     assert.match(block ?? "", /\[attached files\]/u);
     assert.match(block ?? "", /\\n/u);
     assert.match(block ?? "", /read_pdf/u);
+  });
+
+  it("hides the generated attachment block from the visible user turn", () => {
+    const file = attachment();
+    const block = renderAttachmentBlock([file]) ?? "";
+    assert.equal(userTextWithoutAttachmentBlock(`inspect\n\n${block}`, [file]), "inspect");
+    assert.equal(userTextWithoutAttachmentBlock(block, [file]), "");
+    assert.equal(
+      userTextWithoutAttachmentBlock(`I wrote [attached files] myself`, [file]),
+      "I wrote [attached files] myself",
+    );
   });
 
   it("omits an empty block", () => {

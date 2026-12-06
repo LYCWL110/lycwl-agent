@@ -1,3 +1,4 @@
+import { userTextWithoutAttachmentBlock, } from "../domain/attachment/attachment.js";
 import { isSessionId } from "../domain/identity/session-id.js";
 export const EMPTY_VIEW = {
     runStatus: "idle",
@@ -229,7 +230,7 @@ function buildTranscript(events) {
                 entries.push({
                     id: event.eventId,
                     kind: "user",
-                    text: payload.input,
+                    text: userTextWithoutAttachmentBlock(payload.input, payload.attachments ?? []),
                     status: null,
                     ...(payload.attachments === undefined || payload.attachments.length === 0
                         ? {}

@@ -809,8 +809,10 @@ function documentLines(view, width, expanded) {
         }
         else if (entry.kind === "user") {
             append(`› 你${entry.status === null ? "" : ` · ${entry.status}`}`, "primary", true);
-            for (const text of wrapText(displayText(entry.text), width - 2)) {
-                lines.push({ text: `  ${text}`, role: "primary" });
+            if (entry.text.length > 0) {
+                for (const text of wrapText(displayText(entry.text), width - 2)) {
+                    lines.push({ text: `  ${text}`, role: "primary" });
+                }
             }
             for (const attachment of entry.attachments ?? []) {
                 append(`  · ${attachment.name} (${attachment.mediaType}, ${attachment.bytes} B)`, "dim");
