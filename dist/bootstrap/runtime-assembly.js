@@ -26,9 +26,11 @@ export async function assembleRuntime(options) {
     // stays on the Harness Tavily path, so it never reaches this flag as true.
     const nativeWebSearch = options.nativeWebSearch === true &&
         (config.protocol === "anthropic_messages" || config.protocol === "openai_responses");
-    const outputTokens = config.contextWindow === null
-        ? config.maxOutputTokens
-        : Math.min(config.maxOutputTokens, Math.max(1024, Math.floor(0.2 * config.contextWindow)));
+    const outputTokens = config.maxOutputTokens === null
+        ? null
+        : config.contextWindow === null
+            ? config.maxOutputTokens
+            : Math.min(config.maxOutputTokens, Math.max(1024, Math.floor(0.2 * config.contextWindow)));
     const vault = createFileVault({ directory: options.dataDirectory });
     let protectedKeys = [];
     const ownedKeys = {

@@ -264,6 +264,7 @@ export async function launchWeb(options) {
                     baseUrl: request.baseUrl,
                     model: request.model,
                     apiKey: request.apiKey,
+                    maxOutputTokens: null,
                     credentialRef: current !== null && current.ok ? current.value.credentialRef : "provider-main",
                     ...(request.contextWindow === undefined ? {} : { contextWindow: request.contextWindow }),
                     ...(request.contextWindowSource === undefined

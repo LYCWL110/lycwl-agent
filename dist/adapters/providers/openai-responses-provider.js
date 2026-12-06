@@ -139,7 +139,11 @@ export function buildResponsesRequestBody(options, conversation, stream = false)
     const tools = toolsFor(options);
     return {
         model: options.model,
-        max_output_tokens: options.maxOutputTokens ?? OPENAI_RESPONSES_DEFAULTS.maxOutputTokens,
+        ...(options.maxOutputTokens === null
+            ? {}
+            : {
+                max_output_tokens: options.maxOutputTokens ?? OPENAI_RESPONSES_DEFAULTS.maxOutputTokens,
+            }),
         ...(stream ? { stream: true } : {}),
         ...(options.reasoningEffort === undefined || options.reasoningEffort === "default"
             ? {}

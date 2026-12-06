@@ -44,6 +44,8 @@ export const ANTHROPIC_DEFAULTS = Object.freeze({
   endpoint: "https://api.anthropic.com/v1/messages",
   apiVersion: "2023-06-01",
   maxTokens: 4_096,
+  /** Anthropic requires max_tokens; unlimited uses a practical provider ceiling. */
+  unboundedMaxTokens: 64_000,
   /** Tool definitions are declared by the caller; this adapter never invents one. */
   providerLabel: "anthropic",
   /** Bound on provider-side searches when native search is enabled. */
@@ -63,7 +65,7 @@ export type AnthropicAdapterOptions = Readonly<{
   model: string;
   endpoint?: string;
   apiVersion?: string;
-  maxTokens?: number;
+  maxTokens?: number | null;
   reasoningEffort?: ReasoningEffort;
   /** Tool definitions available for this Run. Empty means no tools. */
   tools?: readonly AnthropicToolDefinition[];
@@ -270,7 +272,10 @@ export function buildRequestBody(
   const tools = toolsFor(options);
   return {
     model: options.model,
-    max_tokens: options.maxTokens ?? ANTHROPIC_DEFAULTS.maxTokens,
+    max_tokens:
+      options.maxTokens === null
+        ? ANTHROPIC_DEFAULTS.unboundedMaxTokens
+        : (options.maxTokens ?? ANTHROPIC_DEFAULTS.maxTokens),
     ...(stream ? { stream: true } : {}),
     ...(options.reasoningEffort === undefined || options.reasoningEffort === "default"
       ? {}

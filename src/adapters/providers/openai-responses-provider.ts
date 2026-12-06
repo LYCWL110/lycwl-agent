@@ -59,7 +59,7 @@ export type OpenAiResponsesAdapterOptions = Readonly<{
   resolveApiKey: () => Promise<string | null>;
   model: string;
   baseUrl: string;
-  maxOutputTokens?: number;
+  maxOutputTokens?: number | null;
   reasoningEffort?: ReasoningEffort;
   tools?: readonly OpenAiResponsesToolDefinition[];
   /**
@@ -248,7 +248,11 @@ export function buildResponsesRequestBody(
   const tools = toolsFor(options);
   return {
     model: options.model,
-    max_output_tokens: options.maxOutputTokens ?? OPENAI_RESPONSES_DEFAULTS.maxOutputTokens,
+    ...(options.maxOutputTokens === null
+      ? {}
+      : {
+          max_output_tokens: options.maxOutputTokens ?? OPENAI_RESPONSES_DEFAULTS.maxOutputTokens,
+        }),
     ...(stream ? { stream: true } : {}),
     ...(options.reasoningEffort === undefined || options.reasoningEffort === "default"
       ? {}

@@ -36,7 +36,7 @@ export type SaveSetupResult =
         baseUrl: string;
         model: string;
         credentialRef: string;
-        maxOutputTokens: number;
+        maxOutputTokens: number | null;
         reasoningEffort?: ReasoningEffort;
         imageInput?: ProviderInputOverride;
         pdfInput?: ProviderInputOverride;
@@ -222,7 +222,7 @@ type ProviderBlock = Readonly<{
   baseUrl: string;
   model: string;
   credentialRef: string;
-  maxOutputTokens: number;
+  maxOutputTokens: number | null;
   contextWindow: number | null;
   contextWindowSource?: ContextWindowSource;
   reasoningEffort?: ReasoningEffort;
@@ -283,7 +283,7 @@ function serializeObjectLiteral(block: ProviderBlock): string {
     `"baseUrl": ${JSON.stringify(block.baseUrl)}`,
     `"model": ${JSON.stringify(block.model)}`,
     `"credentialRef": ${JSON.stringify(block.credentialRef)}`,
-    `"maxOutputTokens": ${block.maxOutputTokens}`,
+    `"maxOutputTokens": ${block.maxOutputTokens === null ? "null" : block.maxOutputTokens}`,
     `"contextWindow": ${JSON.stringify(block.contextWindow)}`,
     ...(block.contextWindowSource === undefined
       ? []

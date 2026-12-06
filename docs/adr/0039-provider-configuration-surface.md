@@ -48,7 +48,7 @@ is recoverable. The reverse order would leave settings pointing at a key that wa
 never stored, which fails later as an opaque authentication error.
 
 The key never enters the settings file: the document holds
-`{ protocol, baseUrl, model, credentialRef, maxOutputTokens }` and the vault holds
+`{ protocol, baseUrl, model, credentialRef, maxOutputTokens }` (maxOutputTokens may be `null` for no explicit cap) and the vault holds
 the secret. A test asserts the settings text does not contain the key.
 
 ### Runtime selection (`bootstrap/runtime-selection.ts`)

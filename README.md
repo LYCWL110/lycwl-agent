@@ -157,7 +157,9 @@ The HTTP contract is in [`docs/web-api.md`](docs/web-api.md); the client lives i
 Set the Provider connection, key and model in `/config`. The model browser reads
 context capacity from the model list and falls back to **272,000 tokens** when
 no valid declaration is available; a manual value overrides it. The default is a
-local budget, not proof that the provider accepts that many tokens.
+local budget, not proof that the provider accepts that many tokens. Leave
+**Output tokens** blank to omit the request's output limit and let the model use
+its own maximum; OpenAI protocols then send no max-token field.
 
 Linux keeps configuration under `$XDG_CONFIG_HOME/lycwl-agent` and session data
 under `$XDG_STATE_HOME/lycwl-agent`. Windows uses `%LOCALAPPDATA%`. Credentials

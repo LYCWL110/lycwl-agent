@@ -55,7 +55,7 @@ export type SetupDraft = Readonly<{
   pdfInput?: ProviderInputOverride;
   contextWindow?: string | number | null;
   contextWindowSource?: ContextWindowSource;
-  maxOutputTokens?: string | number;
+  maxOutputTokens?: string | number | null;
 }>;
 
 export type SetupProps = Readonly<{
@@ -127,7 +127,10 @@ export function SetupScreen(props: SetupProps): ReactElement {
     ...(props.initial.contextWindowSource === undefined
       ? {}
       : { contextWindowSource: props.initial.contextWindowSource }),
-    maxOutputTokens: String(props.initial.maxOutputTokens ?? 4096),
+    maxOutputTokens:
+      props.initial.maxOutputTokens === undefined || props.initial.maxOutputTokens === null
+        ? ""
+        : String(props.initial.maxOutputTokens),
   });
   const actions = [...FIELD_ORDER, ...(props.onBrowse ? ["models"] : []), "save", "discard"];
   const [focus, setFocus] = useState<string>(props.hasStoredCredential ? "baseUrl" : "protocol");
@@ -142,7 +145,10 @@ export function SetupScreen(props: SetupProps): ReactElement {
     imageInput: 0,
     pdfInput: 0,
     contextWindow: String(props.initial.contextWindow ?? "").length,
-    maxOutputTokens: String(props.initial.maxOutputTokens ?? 4096).length,
+    maxOutputTokens:
+      props.initial.maxOutputTokens === undefined || props.initial.maxOutputTokens === null
+        ? 0
+        : String(props.initial.maxOutputTokens).length,
   });
   const viewport = useViewport(props.viewport);
   const width = Math.max(1, Math.min(84, viewport.columns - 4));
@@ -309,13 +315,18 @@ export function SetupScreen(props: SetupProps): ReactElement {
               ? `${draft.reasoningEffort ?? "default"}${props.onBrowse ? "" : " (manual)"}`
               : field === "imageInput" || field === "pdfInput"
                 ? `${draft[field] ?? "auto"}${draft[field] === undefined || draft[field] === "auto" ? " (catalog)" : ""}`
-                : draft[field],
+                : field === "maxOutputTokens" &&
+                    draft.maxOutputTokens === "" &&
+                    !(editing && focus === field)
+                  ? "model max"
+                  : draft[field],
           focused: focus === field,
           editing: editing && focus === field,
           cursor: cursors[field],
           stored: field === "apiKey" && props.hasStoredCredential,
           required:
             field !== "reasoningEffort" &&
+            field !== "maxOutputTokens" &&
             field !== "imageInput" &&
             field !== "pdfInput" &&
             !(field === "apiKey" && props.hasStoredCredential),

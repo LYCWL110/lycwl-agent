@@ -45,7 +45,7 @@ describe("provider config validation", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.value.baseUrl, "https://api.anthropic.com");
-    assert.equal(result.value.maxOutputTokens, 4096);
+    assert.equal(result.value.maxOutputTokens, null);
   });
 
   it("rejects a protocol this build cannot serve", () => {

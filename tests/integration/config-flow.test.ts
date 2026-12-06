@@ -1062,7 +1062,7 @@ describe("configuration flow persistence", () => {
       baseDocumentHash: before.loaded.documentHash,
       draft: before.loaded.text
         .replace('"contextWindow": null', '"contextWindow": 128000')
-        .replace('"maxOutputTokens": 4096', '// keep provider note\n    "maxOutputTokens": 8192'),
+        .replace('"maxOutputTokens": null', '// keep provider note\n    "maxOutputTokens": 8192'),
     });
     assert.ok(seeded.ok);
     const ui = await open(f);

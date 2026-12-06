@@ -136,12 +136,15 @@ export function validateProviderConfig(input) {
         contextWindow = rawWindow;
     }
     const rawTokens = input.maxOutputTokens;
-    const maxOutputTokens = rawTokens === undefined ? PROVIDER_CONFIG_LIMITS.defaultMaxOutputTokens : rawTokens;
-    if (typeof maxOutputTokens !== "number" ||
-        !Number.isSafeInteger(maxOutputTokens) ||
-        maxOutputTokens < 1 ||
-        maxOutputTokens > 64_000) {
-        return { ok: false, code: "invalid_output_tokens", field: "maxOutputTokens" };
+    let maxOutputTokens = null;
+    if (rawTokens !== undefined && rawTokens !== null && rawTokens !== "") {
+        if (typeof rawTokens !== "number" ||
+            !Number.isSafeInteger(rawTokens) ||
+            rawTokens < 1 ||
+            rawTokens > 64_000) {
+            return { ok: false, code: "invalid_output_tokens", field: "maxOutputTokens" };
+        }
+        maxOutputTokens = rawTokens;
     }
     const imageInput = parseInputOverride(input.imageInput);
     if (imageInput === null)

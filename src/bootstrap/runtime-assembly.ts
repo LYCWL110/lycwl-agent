@@ -117,9 +117,11 @@ export async function assembleRuntime(options: AssembleOptions): Promise<Runtime
     options.nativeWebSearch === true &&
     (config.protocol === "anthropic_messages" || config.protocol === "openai_responses");
   const outputTokens =
-    config.contextWindow === null
-      ? config.maxOutputTokens
-      : Math.min(config.maxOutputTokens, Math.max(1024, Math.floor(0.2 * config.contextWindow)));
+    config.maxOutputTokens === null
+      ? null
+      : config.contextWindow === null
+        ? config.maxOutputTokens
+        : Math.min(config.maxOutputTokens, Math.max(1024, Math.floor(0.2 * config.contextWindow)));
 
   const vault = createFileVault({ directory: options.dataDirectory });
   let protectedKeys: OwnedKeyRegistry["keys"] = [];

@@ -59,7 +59,7 @@ export type OpenAiChatAdapterOptions = Readonly<{
   model: string;
   /** Base URL without the protocol path, for example `https://api.openai.com`. */
   baseUrl: string;
-  maxTokens?: number;
+  maxTokens?: number | null;
   reasoningEffort?: ReasoningEffort;
   tools?: readonly OpenAiToolDefinition[];
   /** Trusted Harness rules only; never project text. */
@@ -241,13 +241,17 @@ export function buildChatRequestBody(
   conversation: readonly ProviderConversationItem[],
   stream = false,
 ): Readonly<Record<string, unknown>> {
+  const maxTokens =
+    options.maxTokens === undefined ? OPENAI_CHAT_DEFAULTS.maxTokens : options.maxTokens;
   return {
     model: options.model,
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     ...(options.reasoningEffort === undefined || options.reasoningEffort === "default"
-      ? { max_tokens: options.maxTokens ?? OPENAI_CHAT_DEFAULTS.maxTokens }
+      ? maxTokens === null
+        ? {}
+        : { max_tokens: maxTokens }
       : {
-          max_completion_tokens: options.maxTokens ?? OPENAI_CHAT_DEFAULTS.maxTokens,
+          ...(maxTokens === null ? {} : { max_completion_tokens: maxTokens }),
           reasoning_effort: options.reasoningEffort,
         }),
     messages: toChatMessages(conversation, options.system),

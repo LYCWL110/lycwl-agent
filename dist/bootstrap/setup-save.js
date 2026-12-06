@@ -202,7 +202,7 @@ function serializeObjectLiteral(block) {
         `"baseUrl": ${JSON.stringify(block.baseUrl)}`,
         `"model": ${JSON.stringify(block.model)}`,
         `"credentialRef": ${JSON.stringify(block.credentialRef)}`,
-        `"maxOutputTokens": ${block.maxOutputTokens}`,
+        `"maxOutputTokens": ${block.maxOutputTokens === null ? "null" : block.maxOutputTokens}`,
         `"contextWindow": ${JSON.stringify(block.contextWindow)}`,
         ...(block.contextWindowSource === undefined
             ? []

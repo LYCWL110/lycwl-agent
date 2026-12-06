@@ -511,10 +511,13 @@ export async function selectRuntime(options: SelectRuntimeOptions): Promise<Runt
             contextWindowSource: "default" as const,
           }
         : assembly.config;
+    const outputBudget =
+      assembly.config.maxOutputTokens ??
+      Math.max(1024, Math.floor(0.2 * (effectiveConfig.contextWindow ?? DEFAULT_CONTEXT_WINDOW)));
     const computed = computeContextBudget({
       window: effectiveConfig.contextWindow,
-      modelMaxOutput: assembly.config.maxOutputTokens,
-      userMaxOutput: assembly.config.maxOutputTokens,
+      modelMaxOutput: outputBudget,
+      userMaxOutput: outputBudget,
       // The fixed part is the guidance block plus the tool schemas; both are sent
       // every request and are not reducible by summarisation.
       fixed: conservativeEstimate(estimateFixedTokens(contextBlock, toolDefinitions)),

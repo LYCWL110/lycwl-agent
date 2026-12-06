@@ -49,6 +49,19 @@ const REQUEST = {
 const BASE = { resolveApiKey: async () => null, model: "m", baseUrl: "https://x" };
 
 describe("openai responses request construction", () => {
+  it("omits max_output_tokens when the user leaves the limit unset", () => {
+    const body = buildResponsesRequestBody(
+      {
+        resolveApiKey: async () => null,
+        model: "m",
+        baseUrl: "https://x",
+        maxOutputTokens: null,
+      },
+      [{ kind: "user", text: "hello" }],
+    );
+    assert.equal("max_output_tokens" in body, false);
+  });
+
   it("sends reasoning effort only when explicitly selected", () => {
     assert.deepEqual(
       buildResponsesRequestBody({ ...BASE, reasoningEffort: "xhigh" }, [])["reasoning"],

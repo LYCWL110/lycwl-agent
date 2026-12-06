@@ -51,6 +51,20 @@ const REQUEST = {
 };
 
 describe("openai chat request construction", () => {
+  it("omits completion token fields when the user leaves the limit unset", () => {
+    const body = buildChatRequestBody(
+      {
+        resolveApiKey: async () => null,
+        model: "m",
+        baseUrl: "https://x",
+        maxTokens: null,
+      },
+      [{ kind: "user", text: "hello" }],
+    );
+    assert.equal("max_tokens" in body, false);
+    assert.equal("max_completion_tokens" in body, false);
+  });
+
   it("sends explicit reasoning effort with a completion-token budget", () => {
     const body = buildChatRequestBody(
       {
