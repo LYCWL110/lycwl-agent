@@ -438,26 +438,8 @@ async function startSession() {
         ...(chosen.kind === "real" ? { modelLabel: chosen.config.model } : {}),
         readClipboardImage: async () => {
             const files = await (clipboardReader.readFiles?.() ?? Promise.resolve([])).catch(() => []);
-            if (files.length > 0) {
-                const attachments = [];
-                for (const file of files) {
-                    try {
-                        attachments.push(await attachmentStore.fromPath(file, attachmentSessionId));
-                    }
-                    catch (error) {
-                        if (error.code !== "outside_workspace")
-                            continue;
-                        try {
-                            attachments.push(await attachmentStore.importCopy(file, attachmentSessionId));
-                        }
-                        catch {
-                            // A folder or a file that disappeared is skipped.
-                        }
-                    }
-                }
-                if (attachments.length > 0)
-                    return { kind: "files", attachments };
-            }
+            if (files.length > 0)
+                return { kind: "files", paths: files };
             const result = await clipboardReader.readImage();
             if (result.kind === "image") {
                 try {
@@ -480,14 +462,17 @@ async function startSession() {
                 return { kind: "text", text };
             return result;
         },
-        onAttachPath: async (requested) => {
+        onAttachPath: async (requested, copy) => {
             try {
-                const attachment = await attachmentStore.fromPath(requested, attachmentSessionId);
+                const attachment = copy
+                    ? await attachmentStore.importCopy(requested, attachmentSessionId)
+                    : await attachmentStore.fromPath(requested, attachmentSessionId);
                 return { ok: true, attachment };
             }
             catch (error) {
                 return {
                     ok: false,
+                    outside: error.code === "outside_workspace",
                     message: error instanceof Error ? error.message : "attachment path is invalid",
                 };
             }

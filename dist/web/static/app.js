@@ -175,6 +175,8 @@ const state = {
   snapshot: null,
   connected: false,
   sending: false,
+  pendingAttachments: new Set(),
+  attachmentPlanDirty: false,
   attachments: [],
   pastedBlocks: [],
   shutdown: false,
@@ -587,6 +589,8 @@ function applySnapshot(next) {
 
   if (previousSessionId !== null && next.sessionId !== previousSessionId) {
     state.attachments = [];
+    state.pendingAttachments.clear();
+    state.attachmentPlanDirty = false;
     state.pastedBlocks = [];
     hideFileSuggestions();
     attachKey = "";
@@ -1552,7 +1556,8 @@ function renderComposer(snapshot) {
 
   dom.composerInput.disabled = disabled;
   dom.attachBtn.disabled = disabled;
-  dom.sendBtn.disabled = disabled || state.sending;
+  dom.attachPathBtn.disabled = disabled;
+  dom.sendBtn.disabled = disabled || state.sending || state.pendingAttachments.size > 0;
   dom.newSessionBtn.disabled = disabled;
   dom.composerInput.placeholder =
     "给 lycwl 发消息";
@@ -1563,7 +1568,7 @@ function renderComposer(snapshot) {
   } else if (snapshot.queueingInput === true) {
     hint = "Enter 发送 · 发送的内容会排队等待";
   }
-  dom.composerHint.textContent = hint;
+  dom.composerHint.textContent = state.pendingAttachments.size > 0 ? "正在准备附件，请稍后发送" : hint;
 
   renderAttachChips();
 }
@@ -1796,18 +1801,12 @@ async function refreshFileSuggestions() {
 
 async function chooseFileSuggestion(path) {
   const input = dom.composerInput;
-  input.setRangeText("", fileSuggestionRange.start, fileSuggestionRange.end, "end");
-  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const { start, end } = fileSuggestionRange;
+  const mention = input.value.slice(start, end);
   hideFileSuggestions();
-  const payload = await postJson(API.attachmentPath, {
-    path,
-    ...(state.snapshot?.sessionId === undefined
-      ? {}
-      : { sessionId: state.snapshot.sessionId }),
-  });
-  if (payload === null) return;
-  rememberAttachment(payload);
-  void refreshAttachmentDelivery();
+  if (!(await addPathToDraft(path, false)) || input.value.slice(start, end) !== mention) return;
+  input.setRangeText("", start, end, "preserve");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function pasteLineCount(text) {
@@ -1860,6 +1859,10 @@ function autoGrowComposer() {
 
 async function handleSend() {
   if (state.shutdown || state.sending) return;
+  if (state.pendingAttachments.size > 0) {
+    showToast("正在准备附件，请稍后发送", "info");
+    return;
+  }
   const snapshot = state.snapshot;
   if (snapshot !== null && snapshot.switching === true) {
     showToast("正在切换会话，请稍候。", "warn");
@@ -1968,25 +1971,59 @@ async function prepareImageFile(file) {
   }
 }
 
-async function addFiles(fileList) {
-  const sessionId = state.snapshot?.sessionId;
-  const files = [...fileList];
-  for (const raw of files) {
-    if (state.attachments.length >= MAX_ATTACHMENTS) {
-      showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件。`, "warn");
-      break;
-    }
-    const file = await prepareImageFile(raw);
-    if (file === null) continue;
-    if (file.size > MAX_FILE_BYTES) {
-      showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
-      continue;
-    }
-    const payload = await uploadChunkedAttachment(file);
-    if (state.snapshot?.sessionId !== sessionId) return;
-    if (payload !== null) rememberAttachment(payload);
+async function prepareDraftAttachments(work) {
+  // Each batch processes one file at a time, so it needs one reserved slot.
+  if (state.attachments.length + state.pendingAttachments.size >= MAX_ATTACHMENTS) {
+    showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件。`, "warn");
+    return false;
   }
-  void refreshAttachmentDelivery();
+  const token = {};
+  state.pendingAttachments.add(token);
+  if (state.snapshot !== null) renderComposer(state.snapshot);
+  try {
+    return await work(() => state.pendingAttachments.has(token));
+  } catch {
+    if (state.pendingAttachments.has(token)) showToast("附件读取失败，请重新添加。", "error");
+    return false;
+  } finally {
+    if (state.pendingAttachments.delete(token) && state.pendingAttachments.size === 0) {
+      if (state.attachmentPlanDirty) {
+        state.attachmentPlanDirty = false;
+        void refreshAttachmentDelivery();
+      } else if (state.snapshot !== null) renderComposer(state.snapshot);
+    }
+  }
+}
+
+function addPathToDraft(path, copy) {
+  return prepareDraftAttachments(async (active) => {
+    const sessionId = state.snapshot?.sessionId;
+    const payload = await postJson(API.attachmentPath, { path, copy, sessionId });
+    if (payload === null || !active()) return false;
+    rememberAttachment(payload);
+    return true;
+  });
+}
+
+async function addFiles(fileList) {
+  await prepareDraftAttachments(async (active) => {
+    for (const raw of fileList) {
+      if (state.attachments.length + state.pendingAttachments.size > MAX_ATTACHMENTS) {
+        showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件。`, "warn");
+        break;
+      }
+      const file = await prepareImageFile(raw);
+      if (!active()) return;
+      if (file === null) continue;
+      if (file.size > MAX_FILE_BYTES) {
+        showToast(`文件过大（上限 ${MAX_FILE_BYTES / 1024 / 1024} MB）：${file.name}`, "warn");
+        continue;
+      }
+      const payload = await uploadChunkedAttachment(file);
+      if (!active()) return;
+      if (payload !== null) rememberAttachment(payload);
+    }
+  });
 }
 
 function rememberAttachment(payload) {
@@ -1994,6 +2031,7 @@ function rememberAttachment(payload) {
   if (payload.delivery !== undefined) attachment.delivery = payload.delivery;
   if (payload.draftRef !== undefined) attachment.draftRef = payload.draftRef;
   state.attachments = [...state.attachments, attachment];
+  state.attachmentPlanDirty = true;
 }
 
 const UPLOAD_CHUNK_BYTES = 512 * 1024;
@@ -2130,36 +2168,28 @@ function openPathAttachmentModal() {
     const button = el("button", "btn btn-primary", "添加附件");
     button.type = "button";
     const submit = async () => {
+      if (button.disabled) return;
       const requested = input.value.trim();
       if (requested.length === 0) {
         status.textContent = "请输入路径。";
         status.dataset.error = "true";
         return;
       }
-      if (state.attachments.length >= MAX_ATTACHMENTS) {
+      if (state.attachments.length + state.pendingAttachments.size >= MAX_ATTACHMENTS) {
         status.textContent = `最多添加 ${MAX_ATTACHMENTS} 个附件。`;
         status.dataset.error = "true";
         return;
       }
       button.disabled = true;
-      const sessionId = state.snapshot?.sessionId;
       status.textContent = "正在校验路径…";
       status.dataset.error = "false";
-      const payload = await postJson(API.attachmentPath, {
-        path: requested,
-        copy: copy.checked,
-        sessionId,
-      });
-      if (payload === null) {
+      if (!(await addPathToDraft(requested, copy.checked))) {
         status.textContent = "路径校验失败，请查看提示。";
         status.dataset.error = "true";
         button.disabled = false;
         return;
       }
-      if (state.snapshot?.sessionId !== sessionId) return;
-      rememberAttachment(payload);
       closeModal();
-      void refreshAttachmentDelivery();
     };
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -2175,7 +2205,7 @@ function openPathAttachmentModal() {
 }
 
 async function sendSuggestion(prompt) {
-  if (state.shutdown) return;
+  if (state.shutdown || state.pendingAttachments.size > 0) return;
   const snapshot = state.snapshot;
   if (snapshot !== null && snapshot.switching === true) return;
   pendingScroll = true;

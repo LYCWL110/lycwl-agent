@@ -45,12 +45,32 @@ describe("attachment mentions", () => {
     assert.equal(dragDropPaths("one /home/me/a.txt"), null);
   });
 
+  it("splits adjacent paths and keeps spaces and Windows separators", () => {
+    assert.deepEqual(dragDropPaths("/tmp/a\\ b.txt /tmp/c.txt"), ["/tmp/a b.txt", "/tmp/c.txt"]);
+    assert.deepEqual(dragDropPaths("/tmp/a.txt /tmp/b.txt"), ["/tmp/a.txt", "/tmp/b.txt"]);
+    assert.deepEqual(dragDropPaths("/tmp/a b.txt"), ["/tmp/a b.txt"]);
+    assert.deepEqual(dragDropPaths("file:///tmp/a%20b.txt file:///tmp/c.txt"), [
+      "/tmp/a b.txt",
+      "/tmp/c.txt",
+    ]);
+    assert.equal(dragDropPaths("file:///tmp/a.txt file://remote/b.txt"), null);
+    assert.deepEqual(dragDropPaths('"C:\\Users\\a b.txt" "D:\\docs\\c.txt"'), [
+      "C:\\Users\\a b.txt",
+      "D:\\docs\\c.txt",
+    ]);
+  });
+
   it("turns a single quoted path into a path", () => {
+    assert.equal(dragDropPath('"C:\\work\\docs\\"'), "C:\\work\\docs\\");
+    assert.equal(dragDropPath("file:///tmp/O'Brien.txt"), "/tmp/O'Brien.txt");
     assert.equal(dragDropPath('"C:\\Users\\me\\我的 文件.docx"'), "C:\\Users\\me\\我的 文件.docx");
     assert.equal(dragDropPath("'/home/me/notes.txt'"), "/home/me/notes.txt");
   });
 
   it("leaves ambiguous pastes and remote file URIs as text", () => {
+    assert.equal(dragDropPath("hello\\nworld"), null);
+    assert.equal(dragDropPath("\\d+"), null);
+    assert.equal(dragDropPath("src\\a.ts"), "src\\a.ts");
     assert.equal(dragDropPath("hello world"), null);
     assert.equal(dragDropPath('"hello"'), null);
     assert.equal(dragDropPath("file://server/share/a.txt"), null);

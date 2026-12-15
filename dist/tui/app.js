@@ -108,10 +108,44 @@ export function App(props) {
     const [draftAttachments, setDraftAttachments] = useState([]);
     const [pastedBlocks, setPastedBlocks] = useState([]);
     const attachmentDraftVersion = useRef(0);
+    const mentionRevision = useRef(0);
     const attachedFiles = useMemo(() => draftAttachments.filter((entry) => entry.attachment !== undefined), [draftAttachments]);
     const attachmentPlan = useMemo(() => props.planAttachments?.(attachedFiles.map((entry) => entry.attachment)), [attachedFiles, props.planAttachments]);
     const pastedImages = useMemo(() => draftAttachments.flatMap((entry) => entry.image ?? []), [draftAttachments]);
     const [imageNotice, setImageNotice] = useState(null);
+    const [copyRequests, setCopyRequests] = useState([]);
+    const pending = useRef(0);
+    const [loading, setLoading] = useState(false);
+    const copyPath = copyRequests[0];
+    const attachmentNotice = copyPath !== undefined
+        ? "Ctrl+Y 复制 / Ctrl+N 跳过 · " +
+            displayText(`${copyPath.split(/[\\/]/u).at(-1) || copyPath} · ${copyPath}`).replace(/[\r\n]/gu, " ")
+        : loading
+            ? "正在准备附件，请稍后发送"
+            : imageNotice;
+    async function loadAttachments(work) {
+        mentionRevision.current += 1;
+        const version = attachmentDraftVersion.current;
+        pending.current += 1;
+        setLoading(true);
+        try {
+            await work();
+        }
+        catch {
+            if (version === attachmentDraftVersion.current)
+                setImageNotice("附件读取失败，请重新添加");
+        }
+        finally {
+            if (version === attachmentDraftVersion.current && --pending.current === 0)
+                setLoading(false);
+        }
+    }
+    function resetPendingAttachments() {
+        attachmentDraftVersion.current += 1;
+        pending.current = 0;
+        setLoading(false);
+        setCopyRequests([]);
+    }
     const draft = editor.value;
     const [scroll, setScroll] = useState(null);
     const [commandIndex, setCommandIndex] = useState(0);
@@ -185,11 +219,11 @@ export function App(props) {
             return next;
         });
     }
-    async function resolveAttachment(requested) {
+    async function resolveAttachment(requested, copy = false) {
         if (props.onAttachPath === undefined)
             return { attachment: fallbackAttachment(requested) };
-        const result = await props.onAttachPath(requested);
-        return result.ok ? { attachment: result.attachment } : { message: result.message };
+        const result = await props.onAttachPath(requested, copy);
+        return result.ok ? { attachment: result.attachment } : result;
     }
     function insertInlineBlock(label, text) {
         const block = { label, text };
@@ -220,13 +254,31 @@ export function App(props) {
         }
         return false;
     }
-    async function attachPath(requested) {
+    async function attachPaths(paths) {
         const version = attachmentDraftVersion.current;
-        const result = await resolveAttachment(requested);
-        if (version !== attachmentDraftVersion.current)
-            return;
+        for (const path of paths) {
+            await attachPath(path);
+            if (version !== attachmentDraftVersion.current)
+                return;
+        }
+    }
+    async function attachPath(requested, copy = false) {
+        const version = attachmentDraftVersion.current;
+        const result = await resolveAttachment(requested, copy);
         if ("message" in result) {
+            if (version !== attachmentDraftVersion.current)
+                return;
+            if (result.outside && !copy) {
+                setCopyRequests((queued) => [...queued, requested]);
+                return;
+            }
             setImageNotice(result.message);
+            return;
+        }
+        if (version !== attachmentDraftVersion.current) {
+            const draftRef = props.trackAttachment?.(result.attachment);
+            if (draftRef !== undefined)
+                discardAttachments([{ draftRef }]);
             return;
         }
         if (result.attachment.kind === "folder") {
@@ -256,13 +308,14 @@ export function App(props) {
                 .catch(() => setImageNotice("attachment cleanup failed"));
     }
     async function submit(text) {
+        const revision = ++mentionRevision.current;
         const expanded = expandPastedBlocks(text, pastedBlocks);
         const trimmed = expanded.trim();
         const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
         if (attach !== null) {
             const requested = stripQuotes(attach[1]?.trim() ?? "");
             if (requested.length > 0)
-                void attachPath(requested);
+                void loadAttachments(() => attachPath(requested));
             setEditor({ value: "", cursor: 0 });
             setScroll(null);
             return;
@@ -271,7 +324,7 @@ export function App(props) {
         if (detach !== null) {
             const index = detach[1] === undefined ? 0 : Number(detach[1]);
             if (index === 0) {
-                attachmentDraftVersion.current += 1;
+                resetPendingAttachments();
                 discardAttachments(draftAttachments);
                 setDraftAttachments([]);
                 setImageNotice("attachments cleared");
@@ -283,7 +336,6 @@ export function App(props) {
                     ...draftAttachments.filter((entry) => entry.attachment === undefined),
                 ][index - 1];
                 if (selected !== undefined) {
-                    attachmentDraftVersion.current += 1;
                     discardAttachments([selected]);
                     setDraftAttachments((current) => current.filter((entry) => entry !== selected));
                 }
@@ -300,12 +352,13 @@ export function App(props) {
         let sendText = trimmed;
         if (mentions.length > 0) {
             for (const requested of mentions) {
-                const result = await resolveAttachment(requested);
-                if (version !== attachmentDraftVersion.current)
+                const result = await resolveAttachment(requested).catch(() => ({
+                    message: "附件读取失败，请重新添加",
+                }));
+                if (revision !== mentionRevision.current)
                     return;
                 if ("message" in result) {
                     setImageNotice(`${requested}: ${result.message}`);
-                    setEditor({ value: text, cursor: characters(text).length });
                     return;
                 }
                 if (result.attachment.kind === "folder") {
@@ -393,6 +446,14 @@ export function App(props) {
                 scrollBy(key.upArrow ? -1 : 1);
             return;
         }
+        if (copyPath !== undefined && key.ctrl && (input === "y" || input === "n")) {
+            setCopyRequests((queued) => queued.slice(1));
+            if (input === "y")
+                void loadAttachments(() => attachPath(copyPath, true));
+            else
+                setImageNotice("已跳过复制");
+            return;
+        }
         if (key.ctrl && input === "v") {
             // A terminal delivers the key, not the image. Reading the clipboard here is
             // the only way to see a pasted picture.
@@ -400,7 +461,8 @@ export function App(props) {
             if (read === undefined)
                 return;
             const version = attachmentDraftVersion.current;
-            void read().then((result) => {
+            void loadAttachments(async () => {
+                const result = await read();
                 if (result.kind === "image") {
                     const draftRef = result.attachment === undefined
                         ? undefined
@@ -414,33 +476,12 @@ export function App(props) {
                     setImageNotice(null);
                     return;
                 }
-                if (result.kind === "files") {
-                    const entries = [];
-                    for (const attachment of result.attachments) {
-                        try {
-                            const draftRef = props.trackAttachment?.(attachment);
-                            entries.push({ attachment, ...(draftRef === undefined ? {} : { draftRef }) });
-                        }
-                        catch {
-                            // Skip a file that disappeared between the clipboard read and here.
-                        }
-                    }
-                    if (version !== attachmentDraftVersion.current) {
-                        discardAttachments(entries);
-                        return;
-                    }
-                    if (entries.length === 0) {
-                        setImageNotice("clipboard files could not be attached");
-                        return;
-                    }
-                    setDraftAttachments((current) => [...current, ...entries]);
-                    setImageNotice(entries.length === 1
-                        ? `attached ${entries[0]?.attachment?.name ?? "clipboard file"}`
-                        : `attached ${entries.length} clipboard files`);
-                    return;
-                }
                 if (version !== attachmentDraftVersion.current)
                     return;
+                if (result.kind === "files") {
+                    await attachPaths(result.paths);
+                    return;
+                }
                 if (result.kind === "text") {
                     insertPastedText(result.text);
                     return;
@@ -496,6 +537,8 @@ export function App(props) {
             setScroll(null);
             return;
         }
+        if (!key.return)
+            mentionRevision.current += 1;
         if (commands.length > 0) {
             if (key.upArrow || key.downArrow) {
                 setCommandIndex((selectedCommand + (key.upArrow ? -1 : 1) + commands.length) % commands.length);
@@ -520,8 +563,13 @@ export function App(props) {
         }
         if (key.return) {
             const text = draft.trim();
-            setEditor({ value: "", cursor: 0 });
+            if (view.pendingQuestion === null &&
+                (pending.current > 0 || loading || copyPath !== undefined) &&
+                !/^\/(?:attach|detach|quit|cancel)(?:\s|$)/iu.test(text))
+                return;
             setScroll(null);
+            if (view.pendingQuestion !== null || (text.length === 0 && draftAttachments.length === 0))
+                setEditor({ value: "", cursor: 0 });
             if (text.length === 0 && draftAttachments.length === 0)
                 return;
             if (view.pendingQuestion !== null)
@@ -542,11 +590,11 @@ export function App(props) {
     usePaste((text) => {
         if (view.localPanel != null || approvalKey !== null)
             return;
+        mentionRevision.current += 1;
         if (view.pendingQuestion === null) {
             const dropped = dragDropPaths(text);
             if (dropped !== null) {
-                for (const path of dropped)
-                    void attachPath(path);
+                void loadAttachments(() => attachPaths(dropped));
                 return;
             }
         }
@@ -664,7 +712,7 @@ export function App(props) {
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
             attachmentSummary: summarizeAttachments(attachedFiles, attachmentPlan),
-            imageNotice,
+            imageNotice: attachmentNotice,
             animated: props.animated,
         }), h(Footer, {
             view,
@@ -713,7 +761,7 @@ export function App(props) {
             attachedImages: pastedImages.length,
             attachedFiles: attachedFiles.length,
             attachmentSummary: summarizeAttachments(attachedFiles, attachmentPlan),
-            imageNotice,
+            imageNotice: attachmentNotice,
             animated: props.animated,
         }), h(Footer, {
         view,
@@ -974,7 +1022,7 @@ function Composer(props) {
         cursor: editor.cursor,
         width: Math.max(1, props.width - (view.queueingInput ? 10 : 9)),
         color: accent,
-    })), h(Box, { marginLeft: 2 }, view.activity === null
+    })), h(Box, { marginLeft: 2 }, view.activity === null || props.imageNotice !== null
         ? h(Text, colorProps(colorFor("faint", capabilities)), clipText(props.imageNotice ?? view.commandNotice ?? hint, Math.max(1, props.width - 2)))
         : h(ActivityIndicator, {
             activity: view.activity,

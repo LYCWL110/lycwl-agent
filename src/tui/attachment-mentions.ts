@@ -47,37 +47,17 @@ export function dragDropPaths(text: string): readonly string[] | null {
   if (lines.length === 0) return null;
   const paths: string[] = [];
   for (const line of lines) {
-    const uri = fileUriPath(line);
-    if (uri !== null) {
-      paths.push(uri);
-      continue;
-    }
-    if (/^file:\/\//iu.test(line)) return null;
-    const stripped = stripMatchingQuotes(line);
-    const quoted = /^(['"])([\s\S]*)\1$/u.exec(line);
+    // Split unquoted drops only at another path start. A lone path can contain spaces.
     if (
-      quoted !== null &&
-      looksLikeMentionPath(quoted[2] ?? "") &&
-      !quoted[2]?.includes(quoted[1] ?? "")
+      !/(?:^|\s)['"]/u.test(line) &&
+      /^(?:\/|\.\.?\/|~\/|[A-Za-z]:[\\/]|\\\\|file:\/\/)/iu.test(line)
     ) {
-      paths.push(quoted[2] ?? "");
-      continue;
-    }
-    // An unquoted Windows or POSIX path may contain backslashes and spaces;
-    // keep the whole line rather than letting shell escaping eat them.
-    if (
-      (stripped.startsWith("/") ||
-        stripped.startsWith("./") ||
-        stripped.startsWith("../") ||
-        stripped.startsWith("~/") ||
-        stripped.startsWith("\\\\") ||
-        /^[A-Za-z]:[\\/]/u.test(stripped)) &&
-      !line.startsWith("'") &&
-      !line.startsWith('"') &&
-      !line.includes("'") &&
-      !line.includes('"')
-    ) {
-      paths.push(stripped);
+      const parts = line.split(/(?<![\\\s])\s+(?=\/|\.\.?\/|~\/|[A-Za-z]:[\\/]|\\\\|file:\/\/)/iu);
+      for (const part of parts) {
+        const uri = fileUriPath(part);
+        if (uri === null && /^file:\/\//iu.test(part)) return null;
+        paths.push(uri ?? part.replace(/\\ /gu, " "));
+      }
       continue;
     }
     const words = shellWords(line);
@@ -86,7 +66,8 @@ export function dragDropPaths(text: string): readonly string[] | null {
       const fromUri = fileUriPath(word);
       if (fromUri === null && /^file:\/\//iu.test(word)) return null;
       const path = fromUri ?? word;
-      if (!looksLikeMentionPath(path)) return null;
+      if (!path.includes("/") && !/^(?:[A-Za-z]:\\|\\\\|\.\.?\\|~\\)|\\[^\\]+\.[^\\]+$/u.test(path))
+        return null;
       paths.push(path);
     }
   }
@@ -113,16 +94,6 @@ function fileUriPath(value: string): string | null {
   return windowsDrive?.[1]?.replace(/\//gu, "\\") ?? decoded;
 }
 
-function stripMatchingQuotes(value: string): string {
-  if (value.length >= 2) {
-    const first = value[0];
-    const last = value[value.length - 1];
-    if ((first === '"' && last === '"') || (first === "'" && last === "'"))
-      return value.slice(1, -1);
-  }
-  return value;
-}
-
 /** Shell-like splitting: quotes group, backslash escapes the next character. */
 function shellWords(text: string): readonly string[] | null {
   const words: string[] = [];
@@ -135,7 +106,12 @@ function shellWords(text: string): readonly string[] | null {
     if (quote !== null) {
       if (character === quote) {
         quote = null;
-      } else if (quote === '"' && character === "\\") {
+      } else if (
+        quote === '"' &&
+        character === "\\" &&
+        characters[index + 1] === '"' &&
+        !/^(?:[A-Za-z]:|\\\\)/u.test(word)
+      ) {
         index += 1;
         word += characters[index] ?? "";
       } else {
@@ -146,7 +122,7 @@ function shellWords(text: string): readonly string[] | null {
     if (character === "'" || character === '"') {
       quote = character;
       open = true;
-    } else if (character === "\\") {
+    } else if (character === "\\" && /[\s'"]/u.test(characters[index + 1] ?? "")) {
       index += 1;
       word += characters[index] ?? "";
       open = true;

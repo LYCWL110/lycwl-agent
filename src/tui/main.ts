@@ -24,14 +24,7 @@ export type StartTuiOptions = Readonly<{
    * Read clipboard files, an image, or text for Ctrl+V. Absent means paste
    * carries terminal text only.
    */
-  readClipboardImage?: () => Promise<
-    | Readonly<{ kind: "image"; image: import("../ports/model-provider.ts").ProviderImage }>
-    | Readonly<{ kind: "files"; attachments: readonly Attachment[] }>
-    | Readonly<{ kind: "text"; text: string }>
-    | Readonly<{ kind: "empty" }>
-    | Readonly<{ kind: "too_large" }>
-    | Readonly<{ kind: "unavailable" }>
-  >;
+  readClipboardImage?: import("./app.ts").AppProps["onPasteImage"];
   /** Split very large messages into a text attachment before submission. */
   prepareMessage?: (
     text: string,

@@ -231,24 +231,7 @@ describe("clipboard attachment removal", () => {
           mode === "files"
             ? {
                 kind: "files" as const,
-                attachments: [
-                  {
-                    id: "a1",
-                    name: "a.txt",
-                    path: "/workspace/a.txt",
-                    mediaType: "text/plain",
-                    bytes: 1,
-                    kind: "text" as const,
-                  },
-                  {
-                    id: "a2",
-                    name: "b.txt",
-                    path: "/workspace/b.txt",
-                    mediaType: "text/plain",
-                    bytes: 1,
-                    kind: "text" as const,
-                  },
-                ],
+                paths: ["/workspace/a.txt", "/workspace/b.txt"],
               }
             : { kind: "text" as const, text: "pasted from clipboard" },
         onSubmit: (text, _images, paths) => {
@@ -295,6 +278,207 @@ describe("clipboard attachment removal", () => {
       await press(instance.stdin, "continue");
       await press(instance.stdin, "\r");
       expect(submissions).toEqual([{ text: "continue", paths: undefined }]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("keeps the task until clipboard loading finishes and recovers from failure", async () => {
+    const clipboard = Promise.withResolvers<{ kind: "image"; image: ProviderImage }>();
+    const sent: string[] = [];
+    let reads = 0;
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: () => (++reads === 1 ? clipboard.promise : Promise.reject(new Error("busy"))),
+        onSubmit: (text, images) => {
+          sent.push(`${text}/${images?.length ?? 0}`);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "inspect");
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual([]);
+      clipboard.resolve({ kind: "image", image: { mediaType: "image/png", base64: "AAAA" } });
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual(["inspect/1"]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("cancels a pending mention when the draft changes and allows another send", async () => {
+    const mention = Promise.withResolvers<void>();
+    const clipboard = Promise.withResolvers<{ kind: "text"; text: string }>();
+    const sent: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: () => clipboard.promise,
+        onAttachPath: async (path) => {
+          await mention.promise;
+          return {
+            ok: true,
+            attachment: {
+              path,
+              name: "a.txt",
+              id: "a",
+              mediaType: "text/plain",
+              bytes: 1,
+              kind: "text",
+            },
+          };
+        },
+        onSubmit: (text) => {
+          sent.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "inspect @./a.txt");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "\u0016");
+      mention.resolve();
+      await press(instance.stdin, " now");
+      expect(sent).toEqual([]);
+      clipboard.resolve({ kind: "text", text: " please" });
+      await clipboard.promise;
+      await press(instance.stdin, "!");
+      await press(instance.stdin, "\r");
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatch(/^inspect now please!/u);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("does not submit a removed attachment while resolving a mention", async () => {
+    const mention = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onAttachPath: async (path) => {
+          if (path === "./a.txt") await mention.promise;
+          return {
+            ok: true,
+            attachment: {
+              path,
+              name: path,
+              id: path,
+              mediaType: "text/plain",
+              bytes: 1,
+              kind: "text",
+            },
+          };
+        },
+        onSubmit: (text) => {
+          sent.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "/attach old.txt");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "inspect @./a.txt");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "\u0015");
+      await press(instance.stdin, "/detach 1");
+      await press(instance.stdin, "\r");
+      mention.resolve();
+      await press(instance.stdin, "next");
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual(["next"]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("reads clipboard paths in order and stops after clearing the draft", async () => {
+    const first = Promise.withResolvers<void>();
+    const reads: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: async () => ({ kind: "files" as const, paths: ["/a", "/b"] }),
+        onAttachPath: async (path) => {
+          reads.push(path);
+          if (path === "/a") await first.promise;
+          return { ok: false, message: "unavailable" };
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "/detach");
+      await press(instance.stdin, "\r");
+      first.resolve();
+      await press(instance.stdin, "next");
+      expect(reads).toEqual(["/a"]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("asks before copying each external file and keeps the draft while copying", async () => {
+    const gate = Promise.withResolvers<void>();
+    const copied: string[] = [];
+    const sent: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        viewport: { columns: 120, rows: 24 },
+        onAttachPath: async (path, copy) => {
+          if (!copy) return { ok: false, outside: true, message: "outside" };
+          copied.push(path);
+          await gate.promise;
+          return {
+            ok: true,
+            attachment: {
+              name: "a.txt",
+              id: "a",
+              bytes: 1,
+              mediaType: "text/plain",
+              kind: "text",
+              path: "/workspace/copy.txt",
+            },
+          };
+        },
+        onSubmit: (text) => {
+          sent.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, `/attach /tmp/${"long/".repeat(20)}b.txt`);
+      await press(instance.stdin, "\r");
+      expect(instance.lastFrame()).toContain("Ctrl+N");
+      expect(instance.lastFrame()).toContain("b.txt");
+      await press(instance.stdin, "\u000e");
+      await press(instance.stdin, "\u001b[200~/tmp/a.txt\u001b[201~");
+      await press(instance.stdin, "inspect");
+      await press(instance.stdin, "\r");
+      expect(copied).toEqual([]);
+      expect(sent).toEqual([]);
+      await press(instance.stdin, "\u0019");
+      expect(copied).toEqual(["/tmp/a.txt"]);
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual([]);
+      gate.resolve();
+      await press(instance.stdin, "!");
+      await press(instance.stdin, "\r");
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatch(/^inspect!\n\n/u);
+      expect(sent[0]).toContain("/workspace/copy.txt");
+      expect(sent[0]).not.toContain("/tmp/");
     } finally {
       instance.unmount();
     }
