@@ -39,7 +39,7 @@ export type StartTuiOptions = Readonly<{
   reserveAttachmentSubmission?: (
     attachments: readonly Attachment[],
   ) => ((accepted: boolean) => Promise<void>) | null;
-  /** Validate a path when /attach is typed. */
+  /** Validate an inline path on submission. */
   onAttachPath?: import("./app.ts").AppProps["onAttachPath"];
   planAttachments?: import("./app.ts").AppProps["planAttachments"];
   trackAttachment?: import("./app.ts").AppProps["trackAttachment"];

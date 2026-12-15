@@ -1,7 +1,23 @@
 import { Box, measureElement, Text, useBoxMetrics, useCursor } from "ink";
-import { createElement as h, useLayoutEffect, useRef, useState } from "react";
-import { cellWidth, colorProps } from "./chrome.js";
+import { createElement as h, useLayoutEffect, useMemo, useRef, useState, } from "react";
+import { cellWidth, colorProps, wrapText } from "./chrome.js";
 import { characters } from "./text-edit.js";
+export function useComposerRows(editor, width, maxRows) {
+    const lines = useMemo(() => {
+        let offset = 0;
+        return wrapText(`${editor.value} `, width).map((value) => {
+            const start = offset;
+            offset += characters(value).length;
+            return { value, start };
+        });
+    }, [editor.value, width]);
+    const row = lines.findLastIndex((line) => line.start <= editor.cursor);
+    const start = Math.max(0, row - maxRows + 1);
+    return lines.slice(start, start + maxRows).map(({ value, start: offset }, index) => ({
+        value,
+        cursor: start + index === row ? editor.cursor - offset : null,
+    }));
+}
 /** Keep the insertion point visible; sensitive input never reaches display text. */
 export function inputWindow(value, cursor, width, sensitive = false) {
     const parts = characters(value).map((part) => (sensitive ? "*" : part));

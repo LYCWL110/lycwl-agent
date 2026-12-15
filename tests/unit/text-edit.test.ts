@@ -5,6 +5,13 @@ import { characters, editText } from "../../src/tui/text-edit.ts";
 import { inputWindow } from "../../src/tui/text-input.ts";
 
 describe("input caret editing", () => {
+  it("inserts a large batch of file URIs without spreading the input into arguments", () => {
+    const paths = "file:///tmp/report.txt ".repeat(6500);
+    assert.deepEqual(editText({ value: "ab", cursor: 1 }, paths, {}), {
+      value: `a${paths}b`,
+      cursor: paths.length + 1,
+    });
+  });
   it("inserts and deletes at the caret without splitting graphemes", () => {
     let editor = { value: "中👩‍💻e\u0301x", cursor: 4 };
     editor = editText(editor, "", { leftArrow: true });

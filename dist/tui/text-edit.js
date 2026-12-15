@@ -29,6 +29,8 @@ export function editText(current, input, key) {
     const inserted = characters(input.replace(/\p{Control}/gu, ""));
     if (inserted.length === 0)
         return current;
-    parts.splice(cursor, 0, ...inserted);
-    return { value: parts.join(""), cursor: cursor + inserted.length };
+    return {
+        value: parts.slice(0, cursor).concat(inserted, parts.slice(cursor)).join(""),
+        cursor: cursor + inserted.length,
+    };
 }

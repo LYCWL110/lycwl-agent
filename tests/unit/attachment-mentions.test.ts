@@ -4,11 +4,23 @@ import { describe, it } from "node:test";
 import {
   dragDropPath,
   dragDropPaths,
+  editablePath,
   extractMentionPaths,
   removeMentionPaths,
 } from "../../src/tui/attachment-mentions.ts";
 
 describe("attachment mentions", () => {
+  it("round trips editable paths and keeps surrounding text", () => {
+    const paths = ["/tmp/我的 100%#?.txt", "C:\\src\\a b.cpp", "dir/a b.txt", 'dir/a" b.txt'];
+    const draft = `检查 ${paths.map(editablePath).join(" ")} 和 @./b.txt`;
+    assert.deepEqual(extractMentionPaths(draft), [...paths, "./b.txt"]);
+    assert.equal(removeMentionPaths(draft), "检查 和");
+    assert.deepEqual(extractMentionPaths(removeMentionPaths(draft, paths[0])), [
+      ...paths.slice(1),
+      "./b.txt",
+    ]);
+    assert.deepEqual(extractMentionPaths("file://server/a.txt file:///bad%ZZ"), []);
+  });
   it("extracts quoted and unquoted path mentions", () => {
     assert.deepEqual(extractMentionPaths('read @src/a.ts and @"dir with space/b.txt"'), [
       "src/a.ts",
@@ -72,6 +84,7 @@ describe("attachment mentions", () => {
     assert.equal(dragDropPath("\\d+"), null);
     assert.equal(dragDropPath("src\\a.ts"), "src\\a.ts");
     assert.equal(dragDropPath("hello world"), null);
+    assert.equal(dragDropPath("https://example.test/source.ts"), null);
     assert.equal(dragDropPath('"hello"'), null);
     assert.equal(dragDropPath("file://server/share/a.txt"), null);
     assert.equal(dragDropPath("file:///bad%ZZ"), null);

@@ -18,16 +18,13 @@ still store the uploaded bytes and hand the model a real path to that copy.
 - Attachments are local paths plus metadata (`id`, `name`, `path`, `mediaType`,
   `bytes`, `kind`, `source`, `sessionId`, `createdAt`, `ownership`). The model
   receives an `[attached files]` block, not the bytes.
-- TUI `/attach` validates existence, file type, size and workspace access before
-  the path enters the draft. `/detach` clears the draft and `/detach <n>` removes
-  one; `@path` mentions attach a path in the same send. The original file is
-  never copied or deleted. Clipboard images are saved as managed copies so they
-  retain a path; if the current model lacks image input, only that path is sent.
-- A terminal drop arrives as a paste; one path per line, shell-quoted paths and
-  `file:` URIs are attached automatically through the same validator. Several
-  dropped files are handled in one paste; folders become inline `[name/]`
-  blocks that expand to quoted paths on send and are removed as a unit by
-  Backspace.
+- The TUI validates existence, file type, size and workspace access for inline
+  paths on send. Clipboard images are saved as managed copies so they retain a
+  path if the current model lacks image input. `/detach` clears clipboard images
+  and `/detach <n>` removes one.
+- Terminal drops and clipboard files insert editable references such as
+  `@./notes.txt` and `file:///tmp/notes.txt`. Removing a reference from the
+  draft excludes it from submission. Folders expand to quoted paths on send.
 - Pasted text longer than 10 lines or 800 characters folds to a
   `[pasted N line(s)]` placeholder and is restored when the message is sent.
   `Ctrl+V` reads clipboard files and plain text as well as images; copied files
@@ -87,9 +84,9 @@ and PDF support is never inferred from image support. A user-owned
 setup screen and Web settings also persist `imageInput` and `pdfInput` per
 configured model (`auto`, `supported`, `unsupported`); an explicit override wins
 over the catalogue, but cannot bypass the protocol boundary or size limits.
-Both front ends rebuild the policy from the current settings before each send
-and show, per attachment, whether it will use native input or the path fallback
-and why. The shared planner uses draft order, up to six
+Both front ends rebuild the policy from the current settings before each send.
+Web attachments and TUI clipboard images show native input or path fallback
+hints. The shared planner uses draft order, up to six
 native images, and a byte budget of 16 MiB or the configured PDF cap, whichever
 is larger. Both front ends read native images and PDFs through the same bounded
 media preparation service. Web message requests carry paths to already uploaded
@@ -107,11 +104,9 @@ quota while it arrives, and renamed into place only after it is complete. Manage
 copies are removed when their Session is deleted. Uploads are charged
 against a 512 MiB default quota and pruned after 30 days at launch or on the next
 upload, both configurable with
-`LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. The TUI validates
-attachment paths inside the workspace, so original paths outside it are refused
-at the attach step. The Web path form can instead copy an external file into
-managed storage when the user ticks the explicit copy option; the original is
-never modified or deleted. Attachment metadata is persisted on the
+`LYCWL_ATTACHMENT_QUOTA_BYTES` and `LYCWL_ATTACHMENT_TTL_DAYS`. External files
+require explicit approval to copy into managed storage in the TUI or the Web
+path form. The original is never modified or deleted. Attachment metadata is persisted on the
 `run_started` event;
 resuming re-checks each path and reports missing, changed, or unsafe files, then
 renders the metadata as attachment chips in both transcripts.

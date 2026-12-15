@@ -84,20 +84,16 @@ is never extracted from a conversation automatically.
 
 Both front ends accept local files as task attachments:
 
-- TUI: `/attach <path>` adds a path, and `@path` mentions attach a file in the
-  same send. A terminal drop arrives as a paste; a `file:` URI or a single quoted
-  path is attached automatically. `/detach` clears them and `/detach <index>`
-  removes one. `Ctrl+V` reads clipboard files, images and text; files become
-  attachments, images are stored as managed copies so a path fallback exists,
-  and long pasted text folds to a `[pasted N line(s)]` block that expands on
-  send. Dragging several files or folders at once is supported; folders become
-  inline `[name/]` blocks that expand to their quoted path on send. A message
-  over 1 MiB is stored as a text attachment. If the
-  current model has no native image input, images are not sent inline and the
-  path is used instead.
-  Each attachment shows whether the next send will use native input or the path
-  fallback; the reason (unknown,
-  unsupported, oversized) is included when it falls back. The setup screen's
+- TUI: Drop or paste files and folders into the input, or type a reference
+  such as `@./notes.txt` or `file:///tmp/notes.txt`. Edit or delete paths like
+  ordinary text. Only paths still present when you send are checked. For files
+  outside the workspace, `Ctrl+Y` approves a managed copy and `Ctrl+N` removes
+  the reference from the draft. Folders expand to quoted paths on send.
+  `Ctrl+V` reads clipboard files, images and text. Clipboard images are stored
+  as managed copies and show a native input or path fallback hint. `/detach`
+  clears these images and `/detach <index>` removes one. Long pasted text folds
+  to a `[pasted N line(s)]` block that expands on send. A message over 1 MiB
+  is stored as a text attachment. The setup screen's
   `Images` and `PDF input` fields override the catalogue per model; `auto`
   follows models.dev / `capabilities.jsonc`.
 - Web: the paperclip uploads a file, and the folder button opens a path form

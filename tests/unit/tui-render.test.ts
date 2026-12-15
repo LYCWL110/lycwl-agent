@@ -176,7 +176,7 @@ describe("clipboard attachment removal", () => {
     }
   });
 
-  it("inserts a folder as an inline block and expands it on send", async () => {
+  it("inserts an editable relative path and resolves a folder on send", async () => {
     const submissions: string[] = [];
     const instance = render(
       createElement(App, {
@@ -201,14 +201,12 @@ describe("clipboard attachment removal", () => {
       }),
     );
     try {
-      await press(instance.stdin, "/attach docs");
-      await press(instance.stdin, "\r");
-      expect(instance.lastFrame()).toContain("[docs/]");
-      await press(instance.stdin, "\u007f");
-      expect(instance.lastFrame()).not.toContain("[docs/]");
+      await press(instance.stdin, "\u001b[200~./docs\u001b[201~");
+      expect(instance.lastFrame()).toContain("@./docs");
+      await press(instance.stdin, "\u0015");
+      expect(instance.lastFrame()).not.toContain("@./docs");
 
-      await press(instance.stdin, "/attach docs");
-      await press(instance.stdin, "\r");
+      await press(instance.stdin, "@./docs ");
       await press(instance.stdin, "inspect");
       await press(instance.stdin, "\r");
       expect(submissions[0]).toContain("/workspace/docs");
@@ -241,7 +239,8 @@ describe("clipboard attachment removal", () => {
     );
     try {
       await press(instance.stdin, "\u0016");
-      expect(instance.lastFrame()).toMatch(/\[file\s+×2/u);
+      expect(instance.lastFrame()).toContain("file:///workspace/a.txt file:///workspace/b.txt");
+      expect(instance.lastFrame()).not.toContain("[file");
       await press(instance.stdin, "go");
       await press(instance.stdin, "\r");
       expect(submissions[0]?.paths).toEqual(["/workspace/a.txt", "/workspace/b.txt"]);
@@ -254,7 +253,63 @@ describe("clipboard attachment removal", () => {
     }
   });
 
-  it("keeps /detach indices aligned with path attachments when a clipboard image has no path", async () => {
+  it("treats terminal and clipboard paths alike and leaves folded text literal", async () => {
+    const sent: { text: string; paths: readonly string[] | undefined }[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: async () => ({ kind: "text" as const, text: "src/main.cpp" }),
+        onSubmit: (text, _images, paths) => {
+          sent.push({ text, paths });
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u001b[200~src/main.cpp\u001b[201~");
+      expect(instance.lastFrame()).toContain("task › @src/main.cpp");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "\r");
+      expect(sent.map((s) => s.paths)).toEqual([["src/main.cpp"], ["src/main.cpp"]]);
+      const body = "x".repeat(810);
+      await press(instance.stdin, `\u001b[200~${body} file:///tmp/a\u001b[201~`);
+      await press(instance.stdin, "\u0015");
+      await press(instance.stdin, `\u001b[200~${body} file:///tmp/b\u001b[201~`);
+      await press(instance.stdin, "\r");
+      expect(sent[2]).toEqual({ text: `${body} file:///tmp/b`, paths: undefined });
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("does not insert a pending clipboard read into a cleared draft", async () => {
+    const clipboard = Promise.withResolvers<{ kind: "files"; paths: string[] }>();
+    const sent: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onPasteImage: () => clipboard.promise,
+        onSubmit: (text) => {
+          sent.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "\u0016");
+      await press(instance.stdin, "\u0015");
+      await press(instance.stdin, "next");
+      clipboard.resolve({ kind: "files", paths: ["/old.txt"] });
+      await clipboard.promise;
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual(["next"]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("keeps a clipboard image when the inline path is deleted", async () => {
     const submissions: { text: string; paths: readonly string[] | undefined }[] = [];
     const instance = render(
       createElement(App, {
@@ -271,10 +326,9 @@ describe("clipboard attachment removal", () => {
     );
     try {
       await press(instance.stdin, "\u0016");
-      await press(instance.stdin, "/attach notes.txt");
-      await press(instance.stdin, "\r");
-      await press(instance.stdin, "/detach 1");
-      await press(instance.stdin, "\r");
+      await press(instance.stdin, "@./notes.txt");
+      await press(instance.stdin, "\u0015");
+      expect(instance.lastFrame()).toContain("[image ×1]");
       await press(instance.stdin, "continue");
       await press(instance.stdin, "\r");
       expect(submissions).toEqual([{ text: "continue", paths: undefined }]);
@@ -384,8 +438,7 @@ describe("clipboard attachment removal", () => {
       }),
     );
     try {
-      await press(instance.stdin, "/attach old.txt");
-      await press(instance.stdin, "\r");
+      await press(instance.stdin, "@./old.txt ");
       await press(instance.stdin, "inspect @./a.txt");
       await press(instance.stdin, "\r");
       await press(instance.stdin, "\u0015");
@@ -400,7 +453,7 @@ describe("clipboard attachment removal", () => {
     }
   });
 
-  it("reads clipboard paths in order and stops after clearing the draft", async () => {
+  it("reads clipboard paths on send and stops after clearing the draft", async () => {
     const first = Promise.withResolvers<void>();
     const reads: string[] = [];
     const instance = render(
@@ -417,8 +470,9 @@ describe("clipboard attachment removal", () => {
     );
     try {
       await press(instance.stdin, "\u0016");
-      await press(instance.stdin, "/detach");
+      expect(reads).toEqual([]);
       await press(instance.stdin, "\r");
+      await press(instance.stdin, "\u0015");
       first.resolve();
       await press(instance.stdin, "next");
       expect(reads).toEqual(["/a"]);
@@ -429,6 +483,7 @@ describe("clipboard attachment removal", () => {
 
   it("asks before copying each external file and keeps the draft while copying", async () => {
     const gate = Promise.withResolvers<void>();
+    const submitted = Promise.withResolvers<void>();
     const copied: string[] = [];
     const sent: string[] = [];
     const instance = render(
@@ -454,11 +509,13 @@ describe("clipboard attachment removal", () => {
         },
         onSubmit: (text) => {
           sent.push(text);
+          submitted.resolve();
         },
       }),
     );
     try {
-      await press(instance.stdin, `/attach /tmp/${"long/".repeat(20)}b.txt`);
+      await press(instance.stdin, `\u001b[200~/tmp/${"long/".repeat(20)}b.txt\u001b[201~`);
+      expect(instance.lastFrame()).toContain("file:///tmp/");
       await press(instance.stdin, "\r");
       expect(instance.lastFrame()).toContain("Ctrl+N");
       expect(instance.lastFrame()).toContain("b.txt");
@@ -473,12 +530,85 @@ describe("clipboard attachment removal", () => {
       await press(instance.stdin, "\r");
       expect(sent).toEqual([]);
       gate.resolve();
-      await press(instance.stdin, "!");
-      await press(instance.stdin, "\r");
+      await submitted.promise;
       expect(sent).toHaveLength(1);
-      expect(sent[0]).toMatch(/^inspect!\n\n/u);
+      expect(sent[0]).toMatch(/^inspect\n\n/u);
       expect(sent[0]).toContain("/workspace/copy.txt");
       expect(sent[0]).not.toContain("/tmp/");
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("wraps a dropped URI and submits only the path edited at the caret", async () => {
+    const path = "/run/user/1000/doc/zzuzkY0N5Bwi9RRiFIqbg/main.cpp";
+    const sent: (readonly string[] | undefined)[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        viewport: { columns: 80, rows: 24 },
+        onSubmit: (_text, _images, paths) => {
+          sent.push(paths);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, `\u001b[200~file://${path}\u001b[201~`);
+      const frame = instance.lastFrame() ?? "";
+      expect(frame).toContain("task › file:///run/user/");
+      expect(frame).toContain("main.cpp");
+      expect(frame).not.toContain("[file");
+      await press(instance.stdin, "\u001b[D");
+      await press(instance.stdin, "\u007f");
+      await press(instance.stdin, "x");
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual([[path.slice(0, -1) + "x"]]);
+    } finally {
+      instance.unmount();
+    }
+  });
+
+  it("drops a copied draft reference if the path is edited during import", async () => {
+    const gate = Promise.withResolvers<void>();
+    const discarded = Promise.withResolvers<readonly string[]>();
+    const sent: string[] = [];
+    const instance = render(
+      createElement(App, {
+        ...actions,
+        view: EMPTY_VIEW,
+        onAttachPath: async (_path, copy) => {
+          if (!copy) return { ok: false, message: "outside", outside: true };
+          await gate.promise;
+          return {
+            ok: true,
+            attachment: {
+              id: "a",
+              name: "a",
+              path: "/ws/copy",
+              bytes: 1,
+              kind: "text",
+              mediaType: "text/plain",
+            },
+          };
+        },
+        trackAttachment: () => "ref",
+        discardAttachments: async (refs) => discarded.resolve(refs),
+        onSubmit: (text) => {
+          sent.push(text);
+        },
+      }),
+    );
+    try {
+      await press(instance.stdin, "file:///tmp/a");
+      await press(instance.stdin, "\r");
+      await press(instance.stdin, "\u0019");
+      await press(instance.stdin, "\u0015");
+      gate.resolve();
+      expect(await discarded.promise).toEqual(["ref"]);
+      await press(instance.stdin, "next");
+      await press(instance.stdin, "\r");
+      expect(sent).toEqual(["next"]);
     } finally {
       instance.unmount();
     }

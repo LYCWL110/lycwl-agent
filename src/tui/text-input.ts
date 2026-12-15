@@ -1,7 +1,31 @@
 import { Box, type DOMElement, measureElement, Text, useBoxMetrics, useCursor } from "ink";
-import { createElement as h, type ReactElement, useLayoutEffect, useRef, useState } from "react";
-import { cellWidth, colorProps } from "./chrome.ts";
-import { characters } from "./text-edit.ts";
+import {
+  createElement as h,
+  type ReactElement,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { cellWidth, colorProps, wrapText } from "./chrome.ts";
+import { characters, type TextEdit } from "./text-edit.ts";
+
+export function useComposerRows(editor: TextEdit, width: number, maxRows: number) {
+  const lines = useMemo(() => {
+    let offset = 0;
+    return wrapText(`${editor.value} `, width).map((value) => {
+      const start = offset;
+      offset += characters(value).length;
+      return { value, start };
+    });
+  }, [editor.value, width]);
+  const row = lines.findLastIndex((line) => line.start <= editor.cursor);
+  const start = Math.max(0, row - maxRows + 1);
+  return lines.slice(start, start + maxRows).map(({ value, start: offset }, index) => ({
+    value,
+    cursor: start + index === row ? editor.cursor - offset : null,
+  }));
+}
 
 /** Keep the insertion point visible; sensitive input never reaches display text. */
 export function inputWindow(value: string, cursor: number, width: number, sensitive = false) {

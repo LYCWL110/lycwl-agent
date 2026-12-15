@@ -9,7 +9,12 @@ import {
 import type { AttachmentDelivery } from "../domain/attachment/delivery.ts";
 import type { ProviderImage } from "../ports/model-provider.ts";
 import { ActivityIndicator } from "./activity-indicator.ts";
-import { dragDropPaths, extractMentionPaths, removeMentionPaths } from "./attachment-mentions.ts";
+import {
+  dragDropPaths,
+  editablePath,
+  extractMentionPaths,
+  removeMentionPaths,
+} from "./attachment-mentions.ts";
 import {
   Brand,
   cellWidth,
@@ -36,7 +41,7 @@ import {
 import { SessionList } from "./session-list.ts";
 import { useTerminalWheel } from "./terminal-wheel.ts";
 import { characters, editText, type TextEdit } from "./text-edit.ts";
-import { TextInput } from "./text-input.ts";
+import { TextInput, useComposerRows } from "./text-input.ts";
 import { COMPOSER_COMMANDS, commandEnabled, type TuiViewState } from "./view-model.ts";
 
 /**
@@ -70,16 +75,6 @@ const APPROVAL_PURPOSES: Readonly<Record<string, string>> = {
   web_fetch: "获取网页内容",
   web_search: "搜索网络",
 };
-
-function stripQuotes(value: string): string {
-  if (value.length >= 2) {
-    const first = value[0];
-    const last = value[value.length - 1];
-    if ((first === '"' && last === '"') || (first === "'" && last === "'"))
-      return value.slice(1, -1);
-  }
-  return value;
-}
 
 type DraftAttachment = Readonly<{
   attachment?: Attachment;
@@ -135,7 +130,7 @@ export type AppProps = Readonly<{
     attachmentPaths?: readonly string[],
     attachments?: readonly Attachment[],
   ) => void | boolean | Promise<undefined | boolean>;
-  /** Validate and describe a path before it enters the composer. */
+  /** Validate the edited path at submission, before any authorized import. */
   onAttachPath?: (
     path: string,
     copy: boolean,
@@ -224,6 +219,8 @@ export function App(props: AppProps): ReactElement {
   const [pastedBlocks, setPastedBlocks] = useState<readonly PastedBlock[]>([]);
   const attachmentDraftVersion = useRef(0);
   const mentionRevision = useRef(0);
+  const resolving = useRef<number | null>(null);
+  const [checking, setChecking] = useState(false);
   const attachedFiles = useMemo(
     () =>
       draftAttachments.filter((entry): entry is PathAttachment => entry.attachment !== undefined),
@@ -238,10 +235,13 @@ export function App(props: AppProps): ReactElement {
     [draftAttachments],
   );
   const [imageNotice, setImageNotice] = useState<string | null>(null);
-  const [copyRequests, setCopyRequests] = useState<readonly string[]>([]);
+  const [copyRequest, setCopyRequest] = useState<{
+    path: string;
+    decide: (approved: boolean) => void;
+  } | null>(null);
   const pending = useRef(0);
   const [loading, setLoading] = useState(false);
-  const copyPath = copyRequests[0];
+  const copyPath = copyRequest?.path;
   const attachmentNotice =
     copyPath !== undefined
       ? "Ctrl+Y 复制 / Ctrl+N 跳过 · " +
@@ -249,12 +249,14 @@ export function App(props: AppProps): ReactElement {
           /[\r\n]/gu,
           " ",
         )
-      : loading
-        ? "正在准备附件，请稍后发送"
-        : imageNotice;
+      : checking
+        ? "正在准备附件，编辑可取消发送"
+        : loading
+          ? "正在读取剪贴板，请稍后发送"
+          : imageNotice;
 
   async function loadAttachments(work: () => Promise<void>): Promise<void> {
-    mentionRevision.current += 1;
+    cancelResolution();
     const version = attachmentDraftVersion.current;
     pending.current += 1;
     setLoading(true);
@@ -271,7 +273,7 @@ export function App(props: AppProps): ReactElement {
     attachmentDraftVersion.current += 1;
     pending.current = 0;
     setLoading(false);
-    setCopyRequests([]);
+    cancelResolution();
   }
   const draft = editor.value;
   const [scroll, setScroll] = useState<number | null>(null);
@@ -305,7 +307,16 @@ export function App(props: AppProps): ReactElement {
     return details.flatMap((line) => wrapText(displayText(line), width - 4));
   }, [view.pendingApprovalPreview, view.pendingDisclosure, view.pendingApproval?.toolName, width]);
   const previewRows = Math.max(1, Math.min(previewLines.length, 9, viewport.rows - 13));
-  const bodyRows = Math.max(1, viewport.rows - (approvalKey === null ? 9 : 13 + previewRows));
+  const inputWidth = Math.max(2, (lobby ? lobbyWidth : width) - (view.queueingInput ? 10 : 9));
+  const inputRows = useComposerRows(
+    editor,
+    inputWidth,
+    Math.max(1, Math.min(5, viewport.rows - 9)),
+  );
+  const bodyRows = Math.max(
+    1,
+    viewport.rows - (approvalKey === null ? 8 + inputRows.length : 13 + previewRows),
+  );
   const lines = documentLines(view, width, expandedTools);
   const maxStart = Math.max(0, lines.length - bodyRows);
   const start = scroll === null ? maxStart : Math.min(scroll, maxStart);
@@ -361,6 +372,13 @@ export function App(props: AppProps): ReactElement {
   }
 
   function insertPastedText(text: string): void {
+    if (view.pendingQuestion === null && !/^\/[a-z]+\s/iu.test(draft) && !/^@/u.test(text)) {
+      const paths = dragDropPaths(text);
+      if (paths !== null) {
+        insertPaths(paths);
+        return;
+      }
+    }
     if (!shouldFoldPaste(text)) {
       setEditor((current) => editText(current, text, {}));
       return;
@@ -384,53 +402,25 @@ export function App(props: AppProps): ReactElement {
     return false;
   }
 
-  async function attachPaths(paths: readonly string[]): Promise<void> {
-    const version = attachmentDraftVersion.current;
-    for (const path of paths) {
-      await attachPath(path);
-      if (version !== attachmentDraftVersion.current) return;
-    }
+  function insertPaths(paths: readonly string[]): void {
+    if (paths.length === 0) return;
+    const value = paths.map(editablePath).join(" ");
+    setEditor((current) => {
+      const before = characters(current.value)[current.cursor - 1];
+      const separator = before && !/\s/u.test(before) ? " " : "";
+      return editText(current, `${separator}${value} `, {});
+    });
+    setImageNotice(null);
   }
 
-  async function attachPath(requested: string, copy = false): Promise<void> {
-    const version = attachmentDraftVersion.current;
-    const result = await resolveAttachment(requested, copy);
-    if ("message" in result) {
-      if (version !== attachmentDraftVersion.current) return;
-      if (result.outside && !copy) {
-        setCopyRequests((queued) => [...queued, requested]);
-        return;
-      }
-      setImageNotice(result.message);
-      return;
+  function cancelResolution(): void {
+    mentionRevision.current += 1;
+    resolving.current = null;
+    setChecking(false);
+    if (copyRequest !== null) {
+      copyRequest.decide(false);
+      setCopyRequest(null);
     }
-    if (version !== attachmentDraftVersion.current) {
-      const draftRef = props.trackAttachment?.(result.attachment);
-      if (draftRef !== undefined) discardAttachments([{ draftRef }]);
-      return;
-    }
-    if (result.attachment.kind === "folder") {
-      insertInlineBlock(
-        `[${result.attachment.name || result.attachment.path}/]`,
-        quoteShellPath(result.attachment.path),
-      );
-      setImageNotice(`folder ${result.attachment.name}`);
-      return;
-    }
-    let draftRef: string | undefined;
-    try {
-      draftRef = props.trackAttachment?.(result.attachment);
-    } catch (error) {
-      setImageNotice(error instanceof Error ? error.message : "attachment is unavailable");
-      return;
-    }
-    setDraftAttachments((current) => [
-      ...current,
-      { ...result, ...(draftRef === undefined ? {} : { draftRef }) },
-    ]);
-    setImageNotice(
-      `${result.attachment.name} · ${result.attachment.mediaType} · ${result.attachment.bytes} B`,
-    );
   }
 
   function discardAttachments(entries: readonly DraftAttachment[]): void {
@@ -445,14 +435,6 @@ export function App(props: AppProps): ReactElement {
     const revision = ++mentionRevision.current;
     const expanded = expandPastedBlocks(text, pastedBlocks);
     const trimmed = expanded.trim();
-    const attach = /^\/attach\s+(.+)$/iu.exec(trimmed);
-    if (attach !== null) {
-      const requested = stripQuotes(attach[1]?.trim() ?? "");
-      if (requested.length > 0) void loadAttachments(() => attachPath(requested));
-      setEditor({ value: "", cursor: 0 });
-      setScroll(null);
-      return;
-    }
     const detach = /^\/detach(?:\s+(\d+))?$/iu.exec(trimmed);
     if (detach !== null) {
       const index = detach[1] === undefined ? 0 : Number(detach[1]);
@@ -479,37 +461,63 @@ export function App(props: AppProps): ReactElement {
       setScroll(null);
       return;
     }
-    const mentions = extractMentionPaths(trimmed);
+    const localCommand = /^\/[a-z]+(?:\s|$)/iu.test(trimmed) && !/^\/skill(?:\s|$)/iu.test(trimmed);
+    const mentions = localCommand ? [] : [...new Set(extractMentionPaths(text))];
     const version = attachmentDraftVersion.current;
     const mentioned: Attachment[] = [];
     const mentionedFolders: string[] = [];
+    const copies: DraftAttachment[] = [];
     let sendText = trimmed;
     if (mentions.length > 0) {
-      for (const requested of mentions) {
-        const result = await resolveAttachment(requested).catch(() => ({
-          message: "附件读取失败，请重新添加",
-        }));
-        if (revision !== mentionRevision.current) return;
-        if ("message" in result) {
-          setImageNotice(`${requested}: ${result.message}`);
-          return;
+      resolving.current = revision;
+      setChecking(true);
+      let ready = false;
+      try {
+        for (const requested of mentions) {
+          let result = await resolveAttachment(requested);
+          if (revision !== mentionRevision.current) return;
+          if ("message" in result && result.outside) {
+            const approved = await new Promise<boolean>((decide) =>
+              setCopyRequest({ path: requested, decide }),
+            );
+            if (revision !== mentionRevision.current || !approved) return;
+            result = await resolveAttachment(requested, true);
+            if ("attachment" in result) {
+              const draftRef = props.trackAttachment?.(result.attachment);
+              if (draftRef !== undefined) copies.push({ draftRef });
+            }
+            if (revision !== mentionRevision.current) return;
+          }
+          if ("message" in result) {
+            setImageNotice(`${result.message} · ${displayText(requested)}`);
+            return;
+          }
+          const { attachment } = result;
+          if (attachment.kind === "folder") mentionedFolders.push(attachment.path);
+          else if (
+            !attachedFiles.some((entry) => entry.attachment.path === attachment.path) &&
+            !mentioned.some((entry) => entry.path === attachment.path)
+          )
+            mentioned.push(attachment);
         }
-        if (result.attachment.kind === "folder") {
-          mentionedFolders.push(result.attachment.path);
-          continue;
+        ready = true;
+      } catch {
+        if (revision === mentionRevision.current) setImageNotice("附件读取失败，请重新添加");
+        return;
+      } finally {
+        if (!ready) discardAttachments(copies);
+        if (resolving.current === revision) {
+          resolving.current = null;
+          setChecking(false);
         }
-        if (
-          !attachedFiles.some((draftFile) => draftFile.attachment.path === result.attachment.path)
-        )
-          mentioned.push(result.attachment);
       }
-      sendText = removeMentionPaths(trimmed);
-      if (mentionedFolders.length > 0)
-        sendText = [sendText, ...mentionedFolders.map((path) => quoteShellPath(path))]
-          .filter((part) => part.length > 0)
-          .join(" ");
+      sendText = [
+        expandPastedBlocks(removeMentionPaths(text), pastedBlocks),
+        ...mentionedFolders.map(quoteShellPath),
+      ]
+        .filter(Boolean)
+        .join(" ");
     }
-    const localCommand = /^\/[a-z]+(?:\s|$)/iu.test(trimmed) && !/^\/skill(?:\s|$)/iu.test(trimmed);
     const images = localCommand ? [] : pastedImages;
     const files = localCommand
       ? []
@@ -533,6 +541,7 @@ export function App(props: AppProps): ReactElement {
       )
       .catch(() => false);
     if (accepted === false) {
+      discardAttachments(copies);
       setEditor((current) =>
         current.value === "" ? { value: text, cursor: characters(text).length } : current,
       );
@@ -582,10 +591,14 @@ export function App(props: AppProps): ReactElement {
       if (key.upArrow || key.downArrow) scrollBy(key.upArrow ? -1 : 1);
       return;
     }
-    if (copyPath !== undefined && key.ctrl && (input === "y" || input === "n")) {
-      setCopyRequests((queued) => queued.slice(1));
-      if (input === "y") void loadAttachments(() => attachPath(copyPath, true));
-      else setImageNotice("已跳过复制");
+    if (copyRequest !== null && key.ctrl && (input === "y" || input === "n")) {
+      setCopyRequest(null);
+      if (input === "n") {
+        const value = removeMentionPaths(draft, copyRequest.path);
+        setEditor({ value, cursor: characters(value).length });
+        setImageNotice("已跳过复制");
+      }
+      copyRequest.decide(input === "y");
       return;
     }
     if (key.ctrl && input === "v") {
@@ -612,7 +625,7 @@ export function App(props: AppProps): ReactElement {
         }
         if (version !== attachmentDraftVersion.current) return;
         if (result.kind === "files") {
-          await attachPaths(result.paths);
+          insertPaths(result.paths);
           return;
         }
         if (result.kind === "text") {
@@ -669,7 +682,12 @@ export function App(props: AppProps): ReactElement {
       setScroll(null);
       return;
     }
-    if (!key.return) mentionRevision.current += 1;
+    if (key.return && resolving.current !== null) return;
+    if (key.ctrl && input === "u") {
+      resetPendingAttachments();
+      setPastedBlocks([]);
+      setImageNotice(null);
+    } else if (!key.return && resolving.current !== null) cancelResolution();
     if (commands.length > 0) {
       if (key.upArrow || key.downArrow) {
         setCommandIndex(
@@ -683,11 +701,6 @@ export function App(props: AppProps): ReactElement {
         return;
       }
       if (key.return && command !== undefined && !commandEnabled(view, command)) return;
-      if (key.return && command?.name === "/attach") {
-        setEditor({ value: "/attach ", cursor: 8 });
-        setDismissedCommands(true);
-        return;
-      }
       if (key.return && command !== undefined) {
         void submit(command.name);
         return;
@@ -698,7 +711,7 @@ export function App(props: AppProps): ReactElement {
       if (
         view.pendingQuestion === null &&
         (pending.current > 0 || loading || copyPath !== undefined) &&
-        !/^\/(?:attach|detach|quit|cancel)(?:\s|$)/iu.test(text)
+        !/^\/(?:detach|quit|cancel)(?:\s|$)/iu.test(text)
       )
         return;
       setScroll(null);
@@ -721,14 +734,7 @@ export function App(props: AppProps): ReactElement {
 
   usePaste((text) => {
     if (view.localPanel != null || approvalKey !== null) return;
-    mentionRevision.current += 1;
-    if (view.pendingQuestion === null) {
-      const dropped = dragDropPaths(text);
-      if (dropped !== null) {
-        void loadAttachments(() => attachPaths(dropped));
-        return;
-      }
-    }
+    cancelResolution();
     setCommandIndex(0);
     setDismissedCommands(false);
     insertPastedText(text);
@@ -845,7 +851,8 @@ export function App(props: AppProps): ReactElement {
         { width: lobbyWidth, flexDirection: "column", marginTop: 1 },
         h(Composer, {
           view,
-          editor,
+          inputRows,
+          inputWidth,
           capabilities,
           width: lobbyWidth,
           commands,
@@ -926,7 +933,8 @@ export function App(props: AppProps): ReactElement {
         })
       : h(Composer, {
           view,
-          editor,
+          inputRows,
+          inputWidth,
           capabilities,
           width,
           commands,
@@ -1251,7 +1259,8 @@ function ApprovalBox(props: {
  */
 function Composer(props: {
   view: TuiViewState;
-  editor: TextEdit;
+  inputRows: ReturnType<typeof useComposerRows>;
+  inputWidth: number;
   capabilities: Capabilities;
   width: number;
   commands: (typeof COMPOSER_COMMANDS)[number][];
@@ -1267,7 +1276,7 @@ function Composer(props: {
   imageNotice: string | null;
   animated?: boolean | undefined;
 }): ReactElement {
-  const { view, editor, capabilities } = props;
+  const { view, capabilities } = props;
   const accent = colorFor(view.queueingInput ? "secondary" : "primary", capabilities);
   const hint =
     view.pendingQuestion !== null
@@ -1279,9 +1288,7 @@ function Composer(props: {
           : "run is busy · Esc cancels";
   const attachmentLabel = [
     props.attachedImages === 0 ? null : `[image ×${props.attachedImages}]`,
-    props.attachedFiles === 0
-      ? null
-      : `[file ×${props.attachedFiles}${props.attachmentSummary === null ? "" : `: ${props.attachmentSummary}`}]`,
+    props.attachedFiles === 0 ? null : props.attachmentSummary,
   ]
     .filter(Boolean)
     .join(" ");
@@ -1301,12 +1308,21 @@ function Composer(props: {
       h(Text, colorProps(accent), "▌ "),
       h(Text, colorProps(accent), view.queueingInput ? "queue" : "task"),
       h(Text, null, " › "),
-      h(TextInput, {
-        value: editor.value,
-        cursor: editor.cursor,
-        width: Math.max(1, props.width - (view.queueingInput ? 10 : 9)),
-        color: accent,
-      }),
+      h(
+        Box,
+        { flexDirection: "column", width: props.inputWidth },
+        ...props.inputRows.map(({ value, cursor }, index) =>
+          cursor === null
+            ? h(Text, { key: index, ...colorProps(accent) }, value)
+            : h(TextInput, {
+                key: "cursor",
+                value,
+                cursor,
+                width: props.inputWidth,
+                color: accent,
+              }),
+        ),
+      ),
     ),
     h(
       Box,

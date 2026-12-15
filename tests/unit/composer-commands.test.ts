@@ -5,7 +5,7 @@ import { InMemoryEventLog } from "../../src/application/coordinator/event-log.ts
 import { RuntimeCoordinator } from "../../src/application/coordinator/runtime-coordinator.ts";
 import { createTuiController } from "../../src/tui/controller.ts";
 import { startTui } from "../../src/tui/main.ts";
-import { EMPTY_VIEW, interpretComposer } from "../../src/tui/view-model.ts";
+import { COMPOSER_COMMANDS, EMPTY_VIEW, interpretComposer } from "../../src/tui/view-model.ts";
 import {
   JsonDigest,
   RecordingTools,
@@ -109,6 +109,13 @@ describe("local composer commands", () => {
       });
     });
   }
+  it("omits the retired attachment command from suggestions and rejects it", () => {
+    assert.ok(!COMPOSER_COMMANDS.some(({ name }) => name.startsWith("/attach")));
+    assert.deepEqual(interpretComposer(EMPTY_VIEW, "/attach ./notes.txt"), {
+      kind: "reject",
+      reason: "unknown_command",
+    });
+  });
   it("preserves path input and reports unrecognized commands", () => {
     assert.deepEqual(interpretComposer(EMPTY_VIEW, "/src/file.ts"), {
       kind: "start_run",

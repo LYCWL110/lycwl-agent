@@ -27,6 +27,8 @@ export function editText(current: TextEdit, input: string, key: Partial<Key>): T
   // A single-line paste must not inject terminal controls or submit commands.
   const inserted = characters(input.replace(/\p{Control}/gu, ""));
   if (inserted.length === 0) return current;
-  parts.splice(cursor, 0, ...inserted);
-  return { value: parts.join(""), cursor: cursor + inserted.length };
+  return {
+    value: parts.slice(0, cursor).concat(inserted, parts.slice(cursor)).join(""),
+    cursor: cursor + inserted.length,
+  };
 }

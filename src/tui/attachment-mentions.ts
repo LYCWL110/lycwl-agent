@@ -1,4 +1,14 @@
-const MENTION_PATTERN = /(?:^|\s)@(?:"([^"]+)"|([^\s]+))/gu;
+const MENTION_PATTERN = /(?:^|\s)(?:@(?:"((?:[^"]|"")+)"(?=\s|$)|([^"\s]\S*))|(file:\/\/\S+))/giu;
+
+export function editablePath(path: string): string {
+  const windows = /^[A-Za-z]:[\\/]/u.test(path);
+  if (!windows && !path.startsWith("/")) {
+    const relative = looksLikeMentionPath(path) ? path : `./${path}`;
+    return /[\s"]/u.test(relative) ? `@"${relative.replaceAll('"', '""')}"` : `@${relative}`;
+  }
+  const absolute = windows ? `/${path.replaceAll("\\", "/")}` : path;
+  return `file://${absolute.replace(/[\s%?#"\p{Control}]/gu, encodeURIComponent)}`;
+}
 
 export function looksLikeMentionPath(value: string): boolean {
   return (
@@ -12,22 +22,29 @@ export function looksLikeMentionPath(value: string): boolean {
   );
 }
 
+function mentionPath(quoted?: string, bare?: string, uri?: string): string | null {
+  const value = quoted?.replaceAll('""', '"') ?? bare ?? uri ?? "";
+  if (/^file:\/\//iu.test(value)) return fileUriPath(value);
+  return looksLikeMentionPath(value) ? value : null;
+}
+
 export function extractMentionPaths(text: string): readonly string[] {
   const paths: string[] = [];
   MENTION_PATTERN.lastIndex = 0;
   for (const match of text.matchAll(MENTION_PATTERN)) {
-    const value = match[1] ?? match[2] ?? "";
-    if (looksLikeMentionPath(value)) paths.push(value);
+    const path = mentionPath(match[1], match[2], match[3]);
+    if (path !== null) paths.push(path);
   }
   return paths;
 }
 
-export function removeMentionPaths(text: string): string {
+export function removeMentionPaths(text: string, only?: string): string {
   MENTION_PATTERN.lastIndex = 0;
   return text
-    .replace(MENTION_PATTERN, (match, quoted, bare) =>
-      looksLikeMentionPath(quoted ?? bare ?? "") ? "" : match,
-    )
+    .replace(MENTION_PATTERN, (match, quoted, bare, uri) => {
+      const path = mentionPath(quoted, bare, uri);
+      return path !== null && (only === undefined || path === only) ? "" : match;
+    })
     .trim();
 }
 
@@ -63,6 +80,7 @@ export function dragDropPaths(text: string): readonly string[] | null {
     const words = shellWords(line);
     if (words === null || words.length === 0) return null;
     for (const word of words) {
+      if (/^[a-z][a-z\d+.-]*:\/\//iu.test(word) && !/^file:\/\//iu.test(word)) return null;
       const fromUri = fileUriPath(word);
       if (fromUri === null && /^file:\/\//iu.test(word)) return null;
       const path = fromUri ?? word;

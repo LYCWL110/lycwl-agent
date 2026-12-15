@@ -585,8 +585,7 @@ export type ComposerIntent =
 
 export const COMPOSER_COMMANDS = [
   { name: "/config", description: "Provider settings", idleOnly: true },
-  { name: "/attach", description: "Attach a local file by path", idleOnly: true },
-  { name: "/detach", description: "Clear all or remove one attachment by index", idleOnly: false },
+  { name: "/detach", description: "Remove one or all clipboard images", idleOnly: false },
   { name: "/model", description: "Select model and reasoning", idleOnly: true },
   { name: "/session", description: "Current, new or resume session", idleOnly: true },
   { name: "/sessions", description: "List, rename or delete recorded sessions", idleOnly: true },
